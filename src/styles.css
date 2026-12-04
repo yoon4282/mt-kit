@@ -609,3 +609,38 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .btn.xs { padding: 3px 8px; font-size: .75rem; }
 .banned { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .banned-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ───────── 참가자 폰: 버저·제출 즉각 피드백 + 득점 토스트 ───────── */
+/* 누르는 순간 화면 테두리가 팀 색으로 번쩍 */
+.screen-flash {
+  position: fixed; inset: 0; z-index: 60; pointer-events: none;
+  box-shadow: inset 0 0 0 10px var(--team, #fff), inset 0 0 70px 22px var(--team, #fff);
+  animation: screen-flash .55s ease-out forwards;
+}
+@keyframes screen-flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+/* 버튼이 눌리는 느낌: 꾹 눌렸다가 살짝 튀어나옴 */
+.buzzer.pressed { animation: buzzer-press .38s ease-out; }
+@keyframes buzzer-press { 0% { transform: translateY(0) scale(1); } 25% { transform: translateY(8px) scale(.94); } 65% { transform: translateY(-2px) scale(1.03); } 100% { transform: translateY(0) scale(1); } }
+.buzzer.sending { filter: saturate(.8); }
+.buzzer.sending small, .p-sending { animation: blink 1s infinite; }
+.p-sending { text-align: center; font-weight: 800; color: var(--muted); padding: 6px 0; }
+.p-ox button.sending, .p-choice button.sending { transform: scale(.96); filter: brightness(.9); }
+.p-ox button:active:not(:disabled), .p-choice button:active:not(:disabled) { transform: scale(.95); }
+/* 득점 토스트: 폰 상단 */
+.p-toast {
+  position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top)); z-index: 70; pointer-events: none;
+  transform: translateX(-50%); min-width: 60vw; max-width: 92vw; text-align: center;
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 26px; border-radius: 22px;
+  background: var(--go); color: #0d2b1f; box-shadow: 0 14px 40px rgba(0, 0, 0, .5);
+  animation: p-toast 2.6s ease forwards;
+}
+.p-toast b { font-size: clamp(2rem, 9vw, 3rem); line-height: 1.1; font-weight: 900; }
+.p-toast small { font-size: .9rem; font-weight: 700; opacity: .8; }
+.p-toast.minus { background: var(--danger); color: #fff; }
+@keyframes p-toast {
+  0% { opacity: 0; transform: translate(-50%, -30px) scale(.8); }
+  12% { opacity: 1; transform: translate(-50%, 0) scale(1.08); }
+  22% { transform: translate(-50%, 0) scale(1); }
+  85% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -16px) scale(.95); }
+}

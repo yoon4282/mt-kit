@@ -3,6 +3,7 @@ import { useClient, statusText } from '../../net/useClient';
 import { clearIdentity, getIdentity } from '../../net/clientPeer';
 import { clearSession, loadSession, saveSession, touchSession } from '../../lib/session';
 import { useWakeLock } from '../../lib/useWakeLock';
+import { useScoreToast } from './useScoreToast';
 import { uid } from '../../lib/ids';
 import { rankPlayers, rankTeams } from '../../game/selectors';
 import { TEAM_COLORS, TEAM_IDS, type Player, type PublicView, type TeamId } from '../../types';
@@ -49,6 +50,13 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
   const [kicked, setKicked] = useState(false);
   const [pressedRound, setPressedRound] = useState(-1);
   const [myAnswer, setMyAnswer] = useState<{ qid: string; value: string } | null>(null);
+  /** 버저/정답을 누른 순간 화면 테두리를 번쩍이게 하는 신호 (값이 바뀔 때마다 애니메이션 재생) */
+  const [flashKey, setFlashKey] = useState(0);
+  /** 정답 제출을 보내고 전광판 응답을 기다리는 중 (이 동안 버튼 잠금 → 느린 와이파이에서 중복 클릭 방지) */
+  const [sending, setSending] = useState<{ value: string; viewAt: PublicView | null } | null>(null);
+  // 같은 순간에 여러 번 눌려도(React 가 다시 그리기 전) 한 번만 보내도록 즉시 잠그는 장치
+  const buzzedRound = useRef(-1);
+  const submitLock = useRef(false);
   /** 전광판에 보낸 JOIN 요청의 결과를 기다리는 중 (결과가 오면 저장/오류 처리) */
   const pending = useRef<{ kind: JoinKind; profile: Profile } | null>(null);
 
@@ -145,20 +153,54 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
   const isOut = !!me && !!view?.buzzer.out.includes(me.id);
   const pressed = buzzIdx >= 0 || (!!view && pressedRound === view.buzzer.round);
   const canBuzz = !!view && view.buzzer.open && !pressed && !isOut && status.kind === 'connected';
-  const canAnswer = !!q && view?.round.phase === 'live' && q.input !== 'buzzer' && status.kind === 'connected';
+  const canAnswer = !!q && view?.round.phase === 'live' && q.input !== 'buzzer' && status.kind === 'connected' && !sending;
   const mine = myAnswer && q && myAnswer.qid === q.id ? myAnswer.value : null;
 
   const buzz = () => {
-    if (!canBuzz || !view) return;
-    navigator.vibrate?.(60);
+    if (!canBuzz || !view || buzzedRound.current === view.buzzer.round) return;
+    // 누르는 순간 바로: 진동 + 화면 번쩍 + 버튼 잠금('전송 중...') — 네트워크 응답을 기다리지 않음
+    buzzedRound.current = view.buzzer.round;
+    navigator.vibrate?.(100);
+    setFlashKey((k) => k + 1);
     if (send({ type: 'BUZZ' })) setPressedRound(view.buzzer.round);
+    else buzzedRound.current = -1; // 연결이 끊겨 못 보냈으면 다시 누를 수 있게
   };
 
   const answer = (value: string) => {
-    if (!canAnswer || !q) return;
-    navigator.vibrate?.(30);
-    if (send({ type: 'SUBMIT', value })) setMyAnswer({ qid: q.id, value });
+    if (!canAnswer || !q || submitLock.current) return;
+    submitLock.current = true;
+    navigator.vibrate?.(100);
+    setFlashKey((k) => k + 1);
+    if (send({ type: 'SUBMIT', value })) {
+      setMyAnswer({ qid: q.id, value });
+      setSending({ value, viewAt: view });
+    } else submitLock.current = false;
   };
+
+  // 전광판에서 새 스냅샷이 오면(= 내 제출이 반영됨) 잠금 해제. 응답이 오지 않아도 2.5초 뒤엔 풀어서 다시 누를 수 있게
+  useEffect(() => {
+    if (sending && view !== sending.viewAt) setSending(null);
+  }, [view]);
+  useEffect(() => {
+    if (!sending) submitLock.current = false;
+  }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!sending) return;
+    const t = window.setTimeout(() => setSending(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [sending]);
+  // 버저를 눌렀는데 순서에 안 찍히면(전송 실패 등) 4초 뒤 다시 누를 수 있게
+  useEffect(() => {
+    if (pressedRound < 0 || buzzIdx >= 0) return;
+    const t = window.setTimeout(() => {
+      setPressedRound(-1);
+      buzzedRound.current = -1;
+    }, 4000);
+    return () => window.clearTimeout(t);
+  }, [pressedRound, buzzIdx]);
+
+  // MC 가 나/우리 팀에게 점수를 주면 "+20점!" 토스트 + 진동
+  const scoreToast = useScoreToast(view, me, !bot);
 
   // ── 테스트 봇 자동 행동 ──
   // 상태 스냅샷이 올 때마다 effect 가 다시 돌기 때문에, 예약 타이머는 화면이 사라질 때만 정리
@@ -290,6 +332,13 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
   return (
     // 폰 세로: 위아래로 쌓임 / 폰 가로·태블릿: 왼쪽 내 정보 + 오른쪽 입력 (CSS 에서 배치)
     <div className="phone player" style={teamStyle(me.team)}>
+      {flashKey > 0 && <div key={flashKey} className="screen-flash" aria-hidden />}
+      {scoreToast && (
+        <div key={scoreToast.id} className={`p-toast ${scoreToast.minus ? 'minus' : ''}`} role="status">
+          <b>{scoreToast.text}</b>
+          <small>{scoreToast.sub}</small>
+        </div>
+      )}
       {header}
       <div className="p-layout">
       <aside className="p-side">
@@ -331,7 +380,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                   isOut={isOut}
                   buzzIdx={buzzIdx}
                   onPress={buzz}
-                  disabled={!canBuzz && !pressed}
+                  disabled={!canBuzz}
                   red={q.isZoom || q.isTts}
                   waitHint={
                     q.isMusic && view.round.phase === 'live'
@@ -349,7 +398,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                     <button
                       type="button"
                       key={v}
-                      className={`${v} ${mine === v ? 'sel' : ''} ${resultClass(view, v)}`}
+                      className={`${v} ${mine === v ? 'sel' : ''} ${sending?.value === v ? 'sending' : ''} ${resultClass(view, v)}`}
                       disabled={!canAnswer}
                       onClick={() => answer(v)}
                     >
@@ -358,6 +407,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                   ))}
                 </div>
               )}
+              {sending && q.input !== 'buzzer' && <div className="p-sending">⏳ 전송 중...</div>}
 
               {q.input === 'choice' && (
                 <div className="p-choice">
@@ -365,13 +415,13 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                     <button
                       type="button"
                       key={i}
-                      className={`${mine === String(i) ? 'sel' : ''} ${resultClass(view, String(i))}`}
+                      className={`${mine === String(i) ? 'sel' : ''} ${sending?.value === String(i) ? 'sending' : ''} ${resultClass(view, String(i))}`}
                       style={{ ['--c' as string]: CHOICE_COLORS[i] }}
                       disabled={!canAnswer}
                       onClick={() => answer(String(i))}
                     >
                       <span className="num">{i + 1}</span>
-                      <span>{c}</span>
+                      <span>{sending?.value === String(i) ? '전송 중...' : c}</span>
                     </button>
                   ))}
                 </div>
@@ -382,7 +432,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
           )}
         </section>
       ) : (
-        <Buzzer open={view.buzzer.open} pressed={pressed} isOut={isOut} buzzIdx={buzzIdx} onPress={buzz} disabled={!canBuzz && !pressed} />
+        <Buzzer open={view.buzzer.open} pressed={pressed} isOut={isOut} buzzIdx={buzzIdx} onPress={buzz} disabled={!canBuzz} />
       )}
       </div>
       </div>
@@ -449,8 +499,8 @@ function Buzzer({
   red?: boolean;
 }) {
   return (
-    <button type="button" className={`buzzer ${red ? 'red' : ''} ${open && !isOut ? 'open' : ''} ${pressed ? 'pressed' : ''} ${isOut ? 'out' : ''}`} onPointerDown={onPress} disabled={disabled}>
-      {isOut ? '이번 문제 기회 끝' : pressed ? (buzzIdx >= 0 ? `${buzzIdx + 1}번째로 눌렀어요!` : '전송 중…') : open ? (red ? '버저 누르기!' : '누르기!') : '대기 중'}
+    <button type="button" className={`buzzer ${red ? 'red' : ''} ${open && !isOut ? 'open' : ''} ${pressed ? 'pressed' : ''} ${pressed && buzzIdx < 0 ? 'sending' : ''} ${isOut ? 'out' : ''}`} onPointerDown={onPress} disabled={disabled}>
+      {isOut ? '이번 문제 기회 끝' : pressed ? (buzzIdx >= 0 ? `${buzzIdx + 1}번째로 눌렀어요!` : '전송 중...') : open ? (red ? '버저 누르기!' : '누르기!') : '대기 중'}
       <small>
         {isOut ? '다른 사람의 답을 기다려요' : open ? (pressed ? 'MC의 판정을 기다려요' : '가장 먼저 누르세요') : (waitHint ?? 'MC가 버저를 열면 누를 수 있어요')}
       </small>
