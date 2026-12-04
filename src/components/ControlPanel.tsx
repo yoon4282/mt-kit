@@ -94,6 +94,16 @@ export function ControlPanel({ view, send, compact }: Props) {
         </button>
       </section>
 
+      {/* 팀 변경 잠금: 게임 도중 이기는 팀으로 옮겨가는 것 방지 */}
+      <section className="ctl-section lock-section">
+        <label className="switch">
+          <input type="checkbox" checked={view.teamLocked} onChange={(e) => send({ type: 'SET_TEAM_LOCK', on: e.target.checked })} />
+          <span className="slider" />
+          <b>{view.teamLocked ? '🔒 팀 변경 잠김' : '🔓 팀 변경 가능'}</b>
+        </label>
+        <small className="muted">잠그면 이미 입장한 참가자는 폰에서 팀을 바꿀 수 없어요 (새로 입장하는 사람은 가능)</small>
+      </section>
+
       {/* ② 버저 */}
       <section className="ctl-section">
         <h4>
@@ -187,6 +197,62 @@ export function ControlPanel({ view, send, compact }: Props) {
           </div>
         )}
       </section>
+
+      {/* 참가자 관리: PIN 초기화 · 강제 추방 */}
+      <details className="ctl-section manage">
+        <summary>
+          👥 참가자 관리 <span className="muted">({view.players.length}명 · PIN 초기화 / 추방)</span>
+        </summary>
+        {view.players.length === 0 && <p className="empty">참가자가 없어요.</p>}
+        <ul className="manage-list">
+          {[...view.players]
+            .sort((a, b) => a.team - b.team || a.joinedAt - b.joinedAt)
+            .map((p) => {
+              const hasPin = view.pinSet.includes(p.id);
+              return (
+                <li key={p.id}>
+                  <span className={`dot ${p.online ? 'live' : ''}`} title={p.online ? '접속 중' : '오프라인'} />
+                  <span className="mname">{p.name}</span>
+                  <TeamChip team={p.team} />
+                  <span className="pin-state" title={hasPin ? 'PIN 설정됨' : p.isBot ? '봇' : 'PIN 없음 (초기화됨/예전 데이터)'}>
+                    {p.isBot ? '🤖' : hasPin ? '🔑' : '⚪'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn ghost xs"
+                    disabled={!hasPin}
+                    title="PIN 을 지워요. 그 닉네임으로 들어오는 기기가 새 PIN 을 정하고 이어받을 수 있어요"
+                    onClick={() => window.confirm(`${p.name} 님의 PIN 을 초기화할까요?
+(다음에 이 닉네임으로 들어오는 사람이 새 PIN 을 정하고 이어받아요)`) && send({ type: 'RESET_PIN', id: p.id })}
+                  >
+                    PIN 초기화
+                  </button>
+                  <button
+                    type="button"
+                    className="btn danger xs"
+                    onClick={() => window.confirm(`${p.name} 님을 추방할까요?
+(점수가 삭제되고 같은 기기는 다시 들어올 수 없어요)`) && send({ type: 'KICK_PLAYER', id: p.id })}
+                  >
+                    추방
+                  </button>
+                </li>
+              );
+            })}
+        </ul>
+        {view.banned.length > 0 && (
+          <div className="banned">
+            <div className="muted small">추방된 기기</div>
+            {view.banned.map((b) => (
+              <div key={b.clientId} className="banned-row">
+                <span>🚫 {b.name}</span>
+                <button type="button" className="btn ghost xs" onClick={() => send({ type: 'UNBAN', clientId: b.clientId })}>
+                  추방 해제
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </details>
 
       {/* ④ 배점 */}
       <section className="ctl-section">

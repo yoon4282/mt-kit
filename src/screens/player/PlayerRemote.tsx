@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useClient, statusText } from '../../net/useClient';
-import { getIdentity } from '../../net/clientPeer';
-import { load, save } from '../../lib/storage';
+import { clearIdentity, getIdentity } from '../../net/clientPeer';
+import { clearSession, loadSession, saveSession, touchSession } from '../../lib/session';
+import { useWakeLock } from '../../lib/useWakeLock';
 import { uid } from '../../lib/ids';
 import { rankPlayers, rankTeams } from '../../game/selectors';
 import { TEAM_COLORS, TEAM_IDS, type Player, type PublicView, type TeamId } from '../../types';
@@ -11,7 +12,13 @@ import { TimerRing } from '../../components/TimerRing';
 interface Profile {
   name: string;
   team: TeamId;
+  /** 처음 입장할 때 정한 4자리 PIN (다른 기기·재입장 시 본인 확인) */
+  pin?: string;
 }
+
+/** 입장 요청의 목적: 저장된 정보로 자동 입장 / 새 입장 / 입장 후 닉네임·팀 수정 */
+type JoinKind = 'auto' | 'new' | 'edit';
+const randomPin = () => String(Math.floor(1000 + Math.random() * 9000));
 
 const CHOICE_COLORS = ['#ff5d73', '#4dabff', '#ffc94d', '#4ee0a1'];
 const BOT_NAMES = ['P2P봇', '원격봇', '탭봇', '테스트봇', '로봇군', '자동봇'];
@@ -21,46 +28,116 @@ const BOT_NAMES = ['P2P봇', '원격봇', '탭봇', '테스트봇', '로봇군',
  * bot=true (?room=방ID&bot=1): 실제 PeerJS 로 접속해 자동으로 입장·버저·답 제출하는 테스트 봇
  */
 export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolean }) {
-  const profileKey = `mtkit.profile.${room}`;
   // 봇은 탭마다 다른 참가자가 되도록 저장하지 않는 임시 신원 사용
   const identity = useMemo(() => (bot ? { clientId: `p-bot-${uid()}`, secret: uid() + uid() } : getIdentity()), [bot]);
-  // 전광판이 알려주는 내 참가자 ID (다른 폰/브라우저에서 같은 닉네임으로 재입장하면 기존 참가자를 이어받음)
+  // 전광판이 알려주는 내 참가자 ID (다른 폰/브라우저에서 같은 닉네임·PIN 으로 재입장하면 기존 참가자를 이어받음)
   const [you, setYou] = useState<string | null>(null);
   const myId = you ?? identity.clientId;
   const [view, setView] = useState<PublicView | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(() =>
-    bot
-      ? { name: `${BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)]}${Math.floor(Math.random() * 90 + 10)}`, team: TEAM_IDS[Math.floor(Math.random() * 4)] }
-      : load<Profile>(profileKey),
-  );
-  const [editing, setEditing] = useState(false);
+  // 저장된 입장 정보(방 코드·닉네임·팀·PIN) — 있으면 입력 폼 없이 자동 복귀
+  const [profile, setProfile] = useState<Profile | null>(() => {
+    if (bot) {
+      return { name: `${BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)]}${Math.floor(Math.random() * 90 + 10)}`, team: TEAM_IDS[Math.floor(Math.random() * 4)], pin: randomPin() };
+    }
+    const saved = loadSession(room);
+    return saved ? { name: saved.name, team: saved.team, pin: saved.pin } : null;
+  });
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const [editing, setEditing] = useState<null | 'name' | 'team'>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [kicked, setKicked] = useState(false);
   const [pressedRound, setPressedRound] = useState(-1);
   const [myAnswer, setMyAnswer] = useState<{ qid: string; value: string } | null>(null);
+  /** 전광판에 보낸 JOIN 요청의 결과를 기다리는 중 (결과가 오면 저장/오류 처리) */
+  const pending = useRef<{ kind: JoinKind; profile: Profile } | null>(null);
 
   const { status, send } = useClient(
     room,
     'player',
     undefined,
     (m) => {
-      if (m.type === 'WELCOME' && profile) {
-        // 재접속 시 저장된 프로필로 자동 입장
-        send({ type: 'JOIN', name: profile.name, team: profile.team });
-      }
-      if (m.type === 'STATE') {
+      if (m.type === 'WELCOME') {
+        // 재접속 시 저장된 정보로 자동 입장
+        const saved = profileRef.current;
+        if (saved) requestJoin('auto', saved);
+      } else if (m.type === 'STATE') {
         setView(m.view);
         if (m.you) setYou(m.you);
+      } else if (m.type === 'JOIN_RESULT') {
+        const pend = pending.current;
+        pending.current = null;
+        if (m.ok) {
+          setJoinError(null);
+          setEditing(null);
+          if (pend) setProfile(pend.profile);
+          return;
+        }
+        setJoinError(m.reason ?? '입장할 수 없어요.');
+        if (m.code === 'kicked') {
+          setKicked(true);
+          clearSession(room);
+          setProfile(null);
+        } else if (pend && pend.kind !== 'edit') {
+          // 저장된 정보가 더 이상 맞지 않음(PIN·닉네임 변경 등) → 저장 정보를 지우고 새 입장 화면으로
+          clearSession(room);
+          setProfile(null);
+        }
+      } else if (m.type === 'KICKED') {
+        setKicked(true);
+        clearSession(room);
+        setProfile(null);
       }
     },
     identity,
   );
 
+  function requestJoin(kind: JoinKind, p: Profile) {
+    pending.current = { kind, profile: p };
+    send({ type: 'JOIN', name: p.name, team: p.team, pin: p.pin });
+  }
+
   const me = view?.players.find((p) => p.id === myId);
+  const teamLocked = !!view?.teamLocked;
+
+  // 입장 성공 후: 실제 참가자 정보(전광판 기준 팀·이름)로 저장 정보를 맞추고, 마지막 사용 시각 갱신
+  useEffect(() => {
+    if (bot || !me || !profile) return;
+    if (me.name !== profile.name || me.team !== profile.team) {
+      setProfile({ ...profile, name: me.name, team: me.team });
+      return;
+    }
+    saveSession({ room, name: me.name, team: me.team, pin: profile.pin, playerId: me.id });
+  }, [bot, room, me?.id, me?.name, me?.team, profile?.pin]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (bot || !me) return;
+    const t = window.setInterval(() => touchSession(room), 60_000);
+    return () => window.clearInterval(t);
+  }, [bot, room, me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 입장해 있는 동안 화면이 자동으로 꺼지지 않게 (탭을 벗어났다 돌아오면 자동 재요청)
+  const wake = useWakeLock(!!me && !bot);
 
   const join = (p: Profile) => {
-    if (!bot) save(profileKey, p);
-    setProfile(p);
-    setEditing(false);
-    send({ type: 'JOIN', name: p.name, team: p.team });
+    setJoinError(null);
+    // 수정(닉네임·팀)은 기존 PIN 유지
+    requestJoin(editing ? 'edit' : 'new', { ...p, pin: p.pin ?? profile?.pin });
+  };
+
+  /** 방 나가기: 전광판에서 내 참가자를 삭제하고 이 기기의 입장 정보·신원을 모두 초기화 */
+  const leave = () => {
+    if (!window.confirm('방에서 나갈까요?\n내 점수가 삭제되고, 다시 들어오려면 새로 입장해야 해요.')) return;
+    send({ type: 'LEAVE' });
+    clearSession(room);
+    clearIdentity();
+    window.setTimeout(() => window.location.reload(), 350);
+  };
+
+  /** 입장 정보만 지우고 다시 시작 (방을 못 찾는 경우 등) */
+  const resetAll = () => {
+    clearSession(room);
+    clearIdentity();
+    window.location.reload();
   };
 
   const q = view?.round.question;
@@ -122,15 +199,40 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
       <div>
         <b>{bot ? '🤖 테스트 봇' : '🎤 MT MC 키트'}</b> <span className="muted">방 {room}</span>
       </div>
-      <span className={`conn ${status.kind}`}>{status.kind === 'connected' ? '● 연결됨' : '연결 중…'}</span>
+      <span className={`conn ${status.kind}`}>
+        {wake === 'active' && <span title="화면 꺼짐 방지 켜짐"> 🔆</span>} {status.kind === 'connected' ? '● 연결됨' : '연결 중…'}
+        {!bot && me && (
+          <button type="button" className="leave-btn" onClick={leave} title="방 나가기 (입장 정보 초기화)">
+            나가기
+          </button>
+        )}
+      </span>
     </header>
   );
+
+  if (kicked) {
+    return (
+      <div className="phone">
+        {header}
+        <div className="card error">
+          <h2>퇴장 처리되었어요</h2>
+          <p>{joinError ?? 'MC 에 의해 퇴장 처리되었어요.'}</p>
+          <p className="muted small">잘못된 경우 MC 에게 말해서 추방을 해제해 달라고 하세요.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (status.kind === 'rejected') {
     return (
       <div className="phone">
         {header}
-        <div className="card error">{status.reason}</div>
+        <div className="card error">
+          {status.reason}
+          <button type="button" className="btn" onClick={resetAll}>
+            입장 정보 지우고 다시 시작
+          </button>
+        </div>
       </div>
     );
   }
@@ -142,6 +244,26 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
         <div className="card center-text">
           <div className="spinner" />
           <p>{statusText(status)}</p>
+          {status.kind === 'host-not-found' && (
+            <button type="button" className="btn ghost sm" onClick={resetAll}>
+              저장된 입장 정보 지우기
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // 저장된 정보로 자동 입장하는 동안에는 입력 폼 대신 안내만 (깜빡임 방지)
+  if (!me && profile && !joinError && !editing) {
+    return (
+      <div className="phone">
+        {header}
+        <div className="card center-text">
+          <div className="spinner" />
+          <p>
+            <b>{profile.name}</b> 님으로 다시 입장하는 중…
+          </p>
         </div>
       </div>
     );
@@ -151,7 +273,14 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
     return (
       <div className="phone">
         {header}
-        <JoinForm view={view} initial={profile} onSubmit={join} onCancel={me ? () => setEditing(false) : undefined} />
+        <JoinForm
+          view={view}
+          mode={me ? (editing ?? 'name') : 'new'}
+          initial={me ? { name: me.name, team: me.team } : profile}
+          error={joinError}
+          onSubmit={join}
+          onCancel={me ? () => { setEditing(null); setJoinError(null); } : undefined}
+        />
       </div>
     );
   }
@@ -164,7 +293,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
       {header}
       <div className="p-layout">
       <aside className="p-side">
-        <MeCard view={view} me={me} compact={quizOn} onEdit={() => setEditing(true)} />
+        <MeCard view={view} me={me} compact={quizOn} teamLocked={teamLocked} onEditName={() => { setJoinError(null); setEditing('name'); }} onEditTeam={() => { setJoinError(null); setEditing('team'); }} />
         {view.podium && <div className="p-podium">🏆 순위 발표 중! 전광판을 보세요</div>}
       </aside>
 
@@ -329,7 +458,7 @@ function Buzzer({
   );
 }
 
-function MeCard({ view, me, compact, onEdit }: { view: PublicView; me: Player; compact: boolean; onEdit: () => void }) {
+function MeCard({ view, me, compact, teamLocked, onEditName, onEditTeam }: { view: PublicView; me: Player; compact: boolean; teamLocked: boolean; onEditName: () => void; onEditTeam: () => void }) {
   const myRank = rankPlayers(view.players).find((r) => r.item.id === me.id)?.rank;
   const myTeam = view.teams.find((t) => t.teamId === me.team)!;
   const teamRank = rankTeams(view.teams).find((r) => r.item.teamId === me.team)?.rank;
@@ -337,9 +466,22 @@ function MeCard({ view, me, compact, onEdit }: { view: PublicView; me: Player; c
     <section className={`me-card ${compact ? 'compact' : ''}`}>
       <div className="me-name">
         {me.name}
-        <span className="me-team"> · {myTeam.teamName}</span>
-        <button type="button" className="link-btn" onClick={onEdit}>
-          변경
+        <span className="me-team">
+          {' '}
+          · {myTeam.teamName}
+          {teamLocked && <span title="MC 가 팀 변경을 잠갔어요"> 🔒</span>}
+        </span>
+        <button type="button" className="link-btn" onClick={onEditName}>
+          닉네임 변경
+        </button>
+        <button
+          type="button"
+          className="link-btn"
+          disabled={teamLocked}
+          title={teamLocked ? 'MC 가 팀 변경을 잠갔어요' : undefined}
+          onClick={onEditTeam}
+        >
+          {teamLocked ? '🔒 팀 변경 잠김' : '팀 변경'}
         </button>
       </div>
       <div className="me-scores">
@@ -367,50 +509,89 @@ function MeCard({ view, me, compact, onEdit }: { view: PublicView; me: Player; c
 
 function JoinForm({
   view,
+  mode,
   initial,
+  error,
   onSubmit,
   onCancel,
 }: {
   view: PublicView;
+  /** new: 처음 입장(닉네임+PIN+팀) / name: 닉네임만 수정 / team: 팀만 수정 */
+  mode: 'new' | 'name' | 'team';
   initial: Profile | null;
+  error: string | null;
   onSubmit: (p: Profile) => void;
   onCancel?: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
+  const [pin, setPin] = useState('');
   const [team, setTeam] = useState<TeamId | null>(initial?.team ?? null);
-  const ok = name.trim().length > 0 && team !== null;
+  const locked = view.teamLocked && mode !== 'new';
+  const pinOk = mode !== 'new' || /^\d{4}$/.test(pin);
+  const ok = name.trim().length > 0 && team !== null && pinOk && !(mode === 'team' && locked);
 
   return (
     <form
       className="join card"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onSubmit({ name: name.trim(), team: team! });
+        if (ok) onSubmit({ name: name.trim(), team: team!, pin: mode === 'new' ? pin : undefined });
       }}
     >
-      <h2>입장하기</h2>
-      <p className="muted small">나갔다가 다시 들어왔다면 전과 <b>같은 닉네임</b>으로 입장하세요. 점수가 그대로 이어져요.</p>
-      <label>
-        닉네임
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={12} placeholder="최대 12자" autoFocus />
-      </label>
-      <div className="label">소속 팀</div>
-      <div className="team-pick">
-        {TEAM_IDS.map((t) => (
-          <button
-            type="button"
-            key={t}
-            className={team === t ? 'sel' : ''}
-            style={{ ['--team' as string]: TEAM_COLORS[t] }}
-            onClick={() => setTeam(t)}
-          >
-            {view.teams.find((x) => x.teamId === t)?.teamName ?? `${t}팀`}
-            <small>{view.players.filter((p) => p.team === t).length}명</small>
-          </button>
-        ))}
-      </div>
+      <h2>{mode === 'new' ? '입장하기' : mode === 'name' ? '닉네임 변경' : '팀 변경'}</h2>
+      {mode === 'new' && (
+        <p className="muted small">
+          나갔다가 다시 들어오거나 다른 폰으로 바꿀 땐 <b>같은 닉네임 + 같은 PIN</b>으로 입장하세요. 점수와 팀이 그대로 이어져요.
+        </p>
+      )}
+      {error && <div className="join-error">⚠ {error}</div>}
+      {mode !== 'team' && (
+        <label>
+          닉네임
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={12} placeholder="최대 12자" autoFocus />
+        </label>
+      )}
+      {mode === 'new' && (
+        <label>
+          PIN (숫자 4자리)
+          <input
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={4}
+            autoComplete="off"
+            placeholder="예: 1234"
+            className="pin-input"
+          />
+          <small className="muted">다른 사람이 내 닉네임으로 점수를 가로채지 못하게 막아요. 잊지 마세요!</small>
+        </label>
+      )}
+      {mode !== 'name' && (
+        <>
+          <div className="label">
+            소속 팀 {locked && <span title="MC 가 팀 변경을 잠갔어요">🔒 잠김</span>}
+          </div>
+          <div className="team-pick">
+            {TEAM_IDS.map((t) => (
+              <button
+                type="button"
+                key={t}
+                className={team === t ? 'sel' : ''}
+                disabled={locked}
+                style={{ ['--team' as string]: TEAM_COLORS[t] }}
+                onClick={() => setTeam(t)}
+              >
+                {view.teams.find((x) => x.teamId === t)?.teamName ?? `${t}팀`}
+                <small>{view.players.filter((p) => p.team === t).length}명</small>
+              </button>
+            ))}
+          </div>
+          {locked && <p className="muted small">🔒 MC 가 팀 변경을 잠가 두었어요. 게임이 끝나면 풀릴 수 있어요.</p>}
+        </>
+      )}
       <button type="submit" className="btn go big" disabled={!ok}>
-        입장!
+        {mode === 'new' ? '입장!' : '저장'}
       </button>
       {onCancel && (
         <button type="button" className="btn ghost" onClick={onCancel}>

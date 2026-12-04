@@ -7,7 +7,8 @@ import { newMcKey, newRoomId } from '../../lib/ids';
 import { load, save } from '../../lib/storage';
 import { defaultBaseUrl } from '../../lib/url';
 import { findQuestion } from '../../data/quizzes';
-import type { GameState } from '../../types';
+import type { GameState, TeamId } from '../../types';
+import { decideJoin, devicesOf, type PinAttempts } from '../../game/join';
 import { QRCard } from '../../components/QRCard';
 import { Leaderboard } from '../../components/Leaderboard';
 import { ControlPanel } from '../../components/ControlPanel';
@@ -28,10 +29,6 @@ export type SongOverrides = Record<string, Partial<Media>>;
 
 const HOST_KEY = 'mtkit.host.v2';
 
-/** 한 참가자를 조종하는 모든 기기 ID (원래 기기 + 재입장으로 이어받은 기기) */
-function devicesOf(s: GameState, playerId: string): string[] {
-  return [playerId, ...Object.entries(s.aliases).filter(([, pid]) => pid === playerId).map(([c]) => c)];
-}
 const BASE_KEY = 'mtkit.baseUrl';
 
 interface HostSession {
@@ -97,28 +94,26 @@ export function Board() {
   // 효과음
   useBoardSounds(state);
 
+  /** 닉네임별 PIN 틀린 횟수 (무작위 대입 방지) */
+  const pinAttempts = useRef<PinAttempts>(new Map());
+
   /**
-   * 재입장 판단: 처음 보는 기기가 기존 참가자와 같은 닉네임으로 들어오면 그 참가자를 이어받음.
-   * 단, 그 참가자의 기기가 지금 실제로 쓰이는 중이면(동명이인) 새 참가자로 등록.
+   * 입장 판정: 처음 보는 기기가 이미 있는 닉네임으로 들어오면 4자리 PIN 이 맞아야 점수·팀을 이어받음 (game/join.ts).
+   * 결과를 폰에 돌려줘서 틀렸을 때 사유를 보여 줌.
    */
-  const findRejoinTarget = (clientId: string, name: string): string | undefined => {
-    const s = stateRef.current;
-    if (s.players[resolvePlayerId(s, clientId)]) return undefined; // 이미 아는 기기
-    const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, '');
-    const target = Object.values(s.players).find(
-      (p) =>
-        !p.isBot &&
-        norm(p.name) === norm(name) &&
-        !devicesOf(s, p.id).some((c) => c !== clientId && netRef.current?.isActive(c)),
-    );
-    return target?.id;
+  const handleJoin = (clientId: string, name: string, team: TeamId, pin: string | undefined) => {
+    const d = decideJoin(stateRef.current, clientId, name, team, pin, (c) => c !== clientId && !!netRef.current?.isActive(c), Date.now(), pinAttempts.current);
+    if (!d.ok) return { ok: false as const, code: d.code, reason: d.reason };
+    dispatch({ type: 'PLAYER_JOIN', id: clientId, name, team, at: Date.now(), claimId: d.claimId, pinHash: d.pinHash });
+    return { ok: true as const };
   };
 
   // 호스트 Peer 생성 (방이 바뀌면 다시 생성)
   useEffect(() => {
     const net = new HostNet(roomId, mcKey, {
       onStatus: setStatus,
-      onJoin: (id, name, team) => dispatch({ type: 'PLAYER_JOIN', id, name, team, at: Date.now(), claimId: findRejoinTarget(id, name) }),
+      onJoin: handleJoin,
+      onLeave: (id) => dispatch({ type: 'REMOVE_PLAYER', id: resolvePlayerId(stateRef.current, id) }),
       onBuzz: (playerId) => dispatch({ type: 'BUZZ', playerId, at: Date.now() }),
       onSubmit: (playerId, value) => dispatch({ type: 'SUBMIT', playerId, value, at: Date.now() }),
       onMcCommand: dispatch,
@@ -139,6 +134,11 @@ export function Board() {
       netRef.current = null;
     };
   }, [roomId, mcKey]);
+
+  // MC 가 추방한 기기는 연결을 끊음
+  useEffect(() => {
+    netRef.current?.enforceBans(state.banned ?? {});
+  }, [state.banned]);
 
   // 상태가 바뀔 때마다 폰들에게 스냅샷 전송
   const publicView = useMemo(() => toPublicView(state, roomId), [state, roomId]);

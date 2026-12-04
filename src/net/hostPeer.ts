@@ -3,6 +3,7 @@ import { hostPeerId } from '../lib/ids';
 import { load, save } from '../lib/storage';
 import { isMcAction, type McAction } from '../game/reducer';
 import { TEAM_IDS, type McView, type PublicView, type TeamId } from '../types';
+import type { JoinFailCode } from '../game/join';
 import { STALE_AFTER_MS, type ClientMsg, type ConnMeta, type HostMsg } from './protocol';
 
 export type HostStatus =
@@ -13,7 +14,8 @@ export type HostStatus =
 
 export interface HostCallbacks {
   onStatus(s: HostStatus): void;
-  onJoin(playerId: string, name: string, team: TeamId): void;
+  onJoin(playerId: string, name: string, team: TeamId, pin: string | undefined): { ok: true } | { ok: false; code: JoinFailCode; reason: string };
+  onLeave(playerId: string): void;
   onBuzz(playerId: string): void;
   onSubmit(playerId: string, value: string): void;
   onMcCommand(action: McAction): void;
@@ -166,7 +168,11 @@ export class HostNet {
       case 'JOIN':
         if (role !== 'player') return;
         if (typeof msg.name !== 'string' || !TEAM_IDS.includes(msg.team)) return;
-        this.cb.onJoin(clientId, msg.name, msg.team);
+        if (msg.pin !== undefined && (typeof msg.pin !== 'string' || msg.pin.length > 8)) return;
+        this.send(t.conn, { type: 'JOIN_RESULT', ...this.cb.onJoin(clientId, msg.name, msg.team, msg.pin) });
+        return;
+      case 'LEAVE':
+        if (role === 'player') this.cb.onLeave(clientId);
         return;
       case 'BUZZ':
         if (role === 'player') this.cb.onBuzz(clientId);
@@ -223,6 +229,15 @@ export class HostNet {
     this.resolve = resolve;
     for (const [clientId, t] of this.players) this.send(t.conn, { type: 'STATE', view: pub, you: resolve(clientId) });
     for (const t of this.mcs) this.send(t.conn, { type: 'MC_STATE', view: mc });
+  }
+
+  /** 추방된 기기가 연결돼 있으면 안내를 보내고 끊음 */
+  enforceBans(banned: Record<string, string>) {
+    for (const [clientId, t] of this.players) {
+      if (!banned[clientId]) continue;
+      this.send(t.conn, { type: 'KICKED' });
+      setTimeout(() => t.conn.close(), 400);
+    }
   }
 
   destroy() {

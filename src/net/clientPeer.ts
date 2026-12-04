@@ -1,6 +1,6 @@
 import Peer, { type DataConnection } from 'peerjs';
 import { hostPeerId, uid } from '../lib/ids';
-import { load, save } from '../lib/storage';
+import { load, remove, save } from '../lib/storage';
 import { PING_INTERVAL_MS, STALE_AFTER_MS, type ClientMsg, type ConnMeta, type HostMsg, type Role } from './protocol';
 
 export type ClientStatus =
@@ -157,4 +157,9 @@ export class ClientNet {
     this.conn?.close();
     this.peer?.destroy();
   }
+}
+
+/** 이 기기의 참가자 신원 삭제 (방 나가기 — 다음에 들어오면 완전히 새 참가자) */
+export function clearIdentity() {
+  remove('mtkit.identity');
 }

@@ -68,6 +68,7 @@ export function toPublicView(state: GameState, roomId: string): PublicView {
     round: roundView(state),
     timer: { durationMs: state.timer.durationMs, running: state.timer.running, remainingMs: remainingMs(state.timer) },
     podium: state.podium,
+    teamLocked: !!state.teamLocked,
   };
 }
 
@@ -77,6 +78,8 @@ export function toMcView(state: GameState, roomId: string): McView {
   return {
     ...toPublicView(state, roomId),
     canUndo: state.history.length > 0,
+    pinSet: Object.keys(state.pins ?? {}),
+    banned: Object.entries(state.banned ?? {}).map(([clientId, name]) => ({ clientId, name })),
     shuffle: state.round.shuffle,
     used: state.round.used,
     secret: q

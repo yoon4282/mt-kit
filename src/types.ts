@@ -117,6 +117,15 @@ export interface GameState {
    * 다시 들어오면 기존 참가자를 이어받도록 연결 (전광판에만 저장, 폰으로 전송하지 않음)
    */
   aliases: Record<string, string>;
+  /**
+   * 참가자 ID → PIN 해시 (4자리 숫자 PIN 의 해시). 닉네임 도용 방지용이라 전광판에만 저장하고
+   * 폰으로 절대 전송하지 않음. MC 가 [PIN 초기화]하면 지워짐
+   */
+  pins: Record<string, string>;
+  /** 팀 변경 잠금 — 켜지면 이미 입장한 참가자는 팀을 바꿀 수 없음 */
+  teamLocked: boolean;
+  /** MC 가 추방한 기기 ID → 닉네임. 같은 기기의 재입장을 막음 */
+  banned: Record<string, string>;
 }
 
 // ───────────── 네트워크 스냅샷 ─────────────
@@ -195,6 +204,8 @@ export interface PublicView {
   round: RoundView;
   timer: TimerView;
   podium: boolean;
+  /** 팀 변경 잠금 중이면 폰에서 팀 변경 버튼 비활성화 */
+  teamLocked: boolean;
 }
 
 export interface McSecret {
@@ -224,4 +235,8 @@ export interface McView extends PublicView {
   shuffle: boolean;
   used: string[];
   secret: McSecret | null;
+  /** PIN 이 설정된 참가자 ID (PIN 값 자체는 보내지 않음) */
+  pinSet: string[];
+  /** 추방된 기기 목록 (추방 해제용) */
+  banned: { clientId: string; name: string }[];
 }

@@ -81,6 +81,13 @@ CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·
 - 이후 개선(원격 PR #2·#4): [문제 공개 + 시작] 1초 뒤 **자동 낭독**, 1초 음악처럼 **낭독이 끝나면(`TTS_ENDED`) 버저가 열림**(재생 중엔 닫힘), 3단계 힌트(없음 +30 → 가수·연도 +20 → 제목 초성/글자 수 +10, [💡 힌트 공개]/[↺ 힌트 숨기기])가 줌인·음악 퀴즈에도 같은 방식으로 있습니다.
 - 한국어 음성이 없는 기기(일부 윈도우)에서는 경고가 뜹니다. 전광판의 [소리 켜기] 클릭이 먼저 필요합니다.
 
+### 참가자 세션 · PIN · 팀 잠금 (안정화 기능)
+- 입장 판정은 호스트의 `src/game/join.ts` `decideJoin`: 같은 기기(clientId+secret)는 PIN 없이 재접속, 새 기기 + 이미 있는 닉네임은 **4자리 PIN 해시 일치** 시에만 `claimId` 로 이어받음(팀·점수 유지). PIN 해시는 `GameState.pins`(전광판만 보유, PublicView/McView 로 전송 안 함 — MC 에는 `pinSet` 만).
+- 폰 세션: `src/lib/session.ts` (`mtkit.session`: 방 코드·닉네임·팀·PIN·playerId, 24h 만료·다른 방이면 폐기). `PlayerRemote` 가 WELCOME 때 자동 JOIN, `JOIN_RESULT` 로 성공/실패 사유 처리. 나가기=`LEAVE` 메시지(참가자 삭제) + 세션·신원 삭제.
+- MC: `RESET_PIN`, `KICK_PLAYER`(삭제 + `banned` 기기 차단), `UNBAN`, `SET_TEAM_LOCK` (ControlPanel 의 스위치·참가자 관리). 팀 잠금은 reducer 의 `PLAYER_JOIN` 에서도 강제(클라이언트 UI 우회 불가).
+- Wake Lock: `src/lib/useWakeLock.ts` (visibilitychange 재요청).
+- 검증: 헤드리스 크롬 2~3개 브라우저 컨텍스트(저장소 분리)로 실제 PeerJS 흐름을 돌려 25개 항목 통과(입장·새로고침 복구·PIN 도용 차단·팀 잠금·추방).
+
 ## 5. 알려진 한계 · 주의
 
 1. **실제 폰 두 대로 PeerJS 연결/참가자 흐름은 이 개발 환경에서 검증하지 못했습니다.** 같은 브라우저 내 탭 간 연결과 봇으로만 확인. 배포 후 폰으로 꼭 리허설하세요.

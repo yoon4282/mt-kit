@@ -1,4 +1,5 @@
 import type { McAction } from '../game/reducer';
+import type { JoinFailCode } from '../game/join';
 import type { McView, PublicView, TeamId } from '../types';
 
 /**
@@ -26,7 +27,10 @@ export interface ConnMeta {
 }
 
 export type ClientMsg =
-  | { type: 'JOIN'; name: string; team: TeamId }
+  /** pin: 처음 입장할 때 정하는 4자리 숫자 — 다른 기기가 같은 닉네임으로 들어올 때 본인 확인용 */
+  | { type: 'JOIN'; name: string; team: TeamId; pin?: string }
+  /** 방 나가기: 전광판에서 이 참가자(점수 포함)를 삭제 */
+  | { type: 'LEAVE' }
   | { type: 'BUZZ' }
   /** O/X: 'O'|'X', 4지선다: '0'~'3' */
   | { type: 'SUBMIT'; value: string }
@@ -36,6 +40,10 @@ export type ClientMsg =
 export type HostMsg =
   | { type: 'WELCOME'; role: Role }
   | { type: 'REJECT'; reason: string }
+  /** JOIN 요청의 처리 결과 (실패하면 닉네임/PIN 문제 등 사유 포함) */
+  | { type: 'JOIN_RESULT'; ok: boolean; code?: JoinFailCode; reason?: string }
+  /** MC 가 추방함 */
+  | { type: 'KICKED' }
   /** you: 이 폰이 조종하는 참가자 ID (재입장으로 다른 참가자를 이어받았을 수 있음) */
   | { type: 'STATE'; view: PublicView; you?: string }
   | { type: 'MC_STATE'; view: McView }

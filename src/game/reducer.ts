@@ -2,6 +2,7 @@ import { TEAM_IDS, type GameState, type Mode, type ScoreEvent, type SpeedResult,
 import type { QuizKind } from '../data/quiz';
 import { findCategory, findQuestion, findType } from '../data/quizzes';
 import { uid } from '../lib/ids';
+import { devicesOf } from './join';
 
 // ───────────── 액션 ─────────────
 
@@ -14,6 +15,12 @@ export type McAction =
   | { type: 'RENAME_TEAM'; teamId: TeamId; name: string }
   | { type: 'RESET_SCORES'; mode: Mode }
   | { type: 'REMOVE_PLAYER'; id: string }
+  /** 참가자 PIN 초기화 — 다음에 그 닉네임으로 들어오는 기기가 새 PIN 을 정하고 이어받을 수 있음 */
+  | { type: 'RESET_PIN'; id: string }
+  /** 강제 추방: 참가자 삭제 + 그 기기의 재입장 차단 */
+  | { type: 'KICK_PLAYER'; id: string }
+  | { type: 'UNBAN'; clientId: string }
+  | { type: 'SET_TEAM_LOCK'; on: boolean }
   | { type: 'SHOW_PODIUM'; on: boolean }
   // 버저
   | { type: 'BUZZER_OPEN' }
@@ -50,7 +57,7 @@ export type McAction =
 /** 호스트 내부에서만 발생하는 액션 (참가자 메시지·봇·접속 상태·타이머) */
 export type SystemAction =
   /** id: 접속한 기기의 clientId, claimId: 이어받을 기존 참가자 ID (재입장) */
-  | { type: 'PLAYER_JOIN'; id: string; name: string; team: TeamId; isBot?: boolean; at: number; claimId?: string }
+  | { type: 'PLAYER_JOIN'; id: string; name: string; team: TeamId; isBot?: boolean; at: number; claimId?: string; pinHash?: string }
   | { type: 'PLAYER_PRESENCE'; id: string; online: boolean }
   | { type: 'BUZZ'; playerId: string; at: number }
   | { type: 'SUBMIT'; playerId: string; value: string; at: number }
@@ -64,7 +71,7 @@ export type SystemAction =
 export type GameAction = McAction | SystemAction;
 
 const MC_ACTION_TYPES = new Set<McAction['type']>([
-  'SET_MODE', 'AWARD', 'UNDO', 'RENAME_TEAM', 'RESET_SCORES', 'REMOVE_PLAYER', 'SHOW_PODIUM',
+  'SET_MODE', 'AWARD', 'UNDO', 'RENAME_TEAM', 'RESET_SCORES', 'REMOVE_PLAYER', 'RESET_PIN', 'KICK_PLAYER', 'UNBAN', 'SET_TEAM_LOCK', 'SHOW_PODIUM',
   'BUZZER_OPEN', 'BUZZER_LOCK', 'BUZZER_RESET', 'BUZZ_WRONG',
   'PICK_CATEGORY', 'LOAD_QUESTION', 'NEXT_QUESTION', 'RANDOM_QUESTION', 'PREV_QUESTION', 'START', 'CLOSE', 'REVEAL', 'END_ROUND',
   'SET_SHUFFLE', 'PLAY_CLIP', 'ZOOM_SET', 'ZOOM_WIDEN', 'TTS_PLAY', 'TTS_HINT_SET', 'TTS_HINT_MORE', 'TIMER_SET', 'TIMER_RESUME', 'TIMER_PAUSE', 'TIMER_RESET',
@@ -102,6 +109,9 @@ export function createInitialState(): GameState {
     timer: makeTimer(DEFAULT_SEC),
     podium: false,
     aliases: {},
+    pins: {},
+    teamLocked: false,
+    banned: {},
   };
 }
 
@@ -258,21 +268,27 @@ function reduce(state: GameState, action: GameAction): GameState {
       // 이 기기가 예전에 이어받은 참가자가 있으면 그 참가자로
       let pid = state.aliases[action.id] ?? action.id;
       let aliases = state.aliases;
+      let claimed = false;
       // 새 기기(또는 저장소가 지워진 폰)가 나간 참가자와 같은 닉네임으로 들어오면 그 참가자를 이어받음
       const claim = action.claimId ? state.players[action.claimId] : undefined;
       if (!state.players[pid] && claim && !claim.isBot) {
         pid = claim.id;
         aliases = { ...aliases, [action.id]: pid };
+        claimed = true;
       }
       const prev = state.players[pid];
       const name = action.name.trim().slice(0, 12) || '이름없음';
+      // 팀 변경 잠금 중이거나 다른 기기에서 이어받는 경우엔 기존 팀 유지 (게임 도중 이기는 팀으로 옮겨가기 방지)
+      const keepTeam = !!prev && (state.teamLocked || claimed);
+      const pins = action.pinHash && !state.pins?.[pid] ? { ...state.pins, [pid]: action.pinHash } : state.pins;
       return {
         ...state,
         aliases,
+        pins,
         players: {
           ...state.players,
           [pid]: prev
-            ? { ...prev, name, team: action.team, online: true } // 재입장: 점수 유지
+            ? { ...prev, name, team: keepTeam ? prev.team : action.team, online: true } // 재입장: 점수 유지
             : {
                 id: pid, name, team: action.team, personalScore: 0,
                 online: true, isBot: !!action.isBot, joinedAt: action.at,
@@ -295,14 +311,42 @@ function reduce(state: GameState, action: GameAction): GameState {
       delete answers[action.id];
       // 이 참가자를 가리키던 기기 연결도 정리
       const aliases = Object.fromEntries(Object.entries(state.aliases).filter(([, pid]) => pid !== action.id));
+      const pins = { ...state.pins };
+      delete pins[action.id];
       return {
         ...state,
         players,
         aliases,
+        pins,
         buzzer: { ...state.buzzer, order: state.buzzer.order.filter((b) => b.playerId !== action.id) },
         round: { ...state.round, answers },
       };
     }
+
+    case 'RESET_PIN': {
+      if (!state.players[action.id] || !state.pins?.[action.id]) return state;
+      const pins = { ...state.pins };
+      delete pins[action.id];
+      return { ...state, pins };
+    }
+
+    case 'KICK_PLAYER': {
+      const p = state.players[action.id];
+      if (!p) return state;
+      const banned = { ...state.banned };
+      for (const c of devicesOf(state, p.id)) banned[c] = p.name;
+      return reduce({ ...state, banned }, { type: 'REMOVE_PLAYER', id: p.id });
+    }
+
+    case 'UNBAN': {
+      if (!state.banned?.[action.clientId]) return state;
+      const banned = { ...state.banned };
+      delete banned[action.clientId];
+      return { ...state, banned };
+    }
+
+    case 'SET_TEAM_LOCK':
+      return !!state.teamLocked === action.on ? state : { ...state, teamLocked: action.on };
 
     // ── 점수 ──
     case 'SET_MODE':
