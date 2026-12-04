@@ -1,4 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
+import { PEER_CONFIG } from './ice';
 import { hostPeerId } from '../lib/ids';
 import { load, save } from '../lib/storage';
 import { isMcAction, type McAction } from '../game/reducer';
@@ -63,7 +64,7 @@ export class HostNet {
   private open() {
     if (this.destroyed) return;
     this.cb.onStatus(this.attempt ? { kind: 'id-taken', attempt: this.attempt } : { kind: 'starting' });
-    const peer = new Peer(hostPeerId(this.roomId), { debug: 1 });
+    const peer = new Peer(hostPeerId(this.roomId), { debug: 1, config: PEER_CONFIG });
     this.peer = peer;
 
     peer.on('open', () => {

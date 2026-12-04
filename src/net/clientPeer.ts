@@ -1,4 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
+import { PEER_CONFIG } from './ice';
 import { hostPeerId, uid } from '../lib/ids';
 import { load, remove, save } from '../lib/storage';
 import { PING_INTERVAL_MS, STALE_AFTER_MS, type ClientMsg, type ConnMeta, type HostMsg, type Role } from './protocol';
@@ -68,7 +69,7 @@ export class ClientNet {
   private start() {
     if (this.destroyed) return;
     this.onStatus({ kind: 'connecting' });
-    const peer = new Peer({ debug: 1 });
+    const peer = new Peer({ debug: 1, config: PEER_CONFIG });
     this.peer = peer;
     peer.on('open', () => this.connect());
     peer.on('disconnected', () => {

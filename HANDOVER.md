@@ -94,6 +94,11 @@ CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·
 - 폰: `MiniBoard`(등수·점수 차), `BuzzBanner`(1번 선점자), 텍스트 문제 표시(줌인·음악·가사는 숨김).
 - 검증: 헤드리스 크롬 3개 컨텍스트(전광판+폰2)로 31개 항목 + 이전 기능 회귀(PIN 25, 피드백 20) 모두 통과.
 
+### TURN (WebRTC 중계)
+- `src/net/ice.ts` 의 `PEER_CONFIG`(STUN + Metered TURN `standard.relay.metered.ca`)를 호스트·클라이언트 `new Peer(...)` 에 넘김. **`global.relay.metered.ca` 는 이 계정에서 allocate 오류**라 `standard` 호스트를 씀(헤드리스 크롬 RTCPeerConnection relay 테스트로 확인, 틀린 비밀번호는 거부됨).
+- TURN 아이디·비밀번호는 코드에 직접 들어 있어 공개 저장소에 노출됩니다(사용자 결정). 무료 한도 소진·악용이 걱정되면 Metered 에서 키 재발급 후 `ice.ts` 수정.
+- 점검: `?relay=1`(폰은 `&relay=1`)로 열면 `iceTransportPolicy: 'relay'` 로 TURN 경유만 허용 — 강제 relay 로 전체 흐름 20개 시나리오 통과 확인.
+
 ## 5. 알려진 한계 · 주의
 
 1. **실제 폰 두 대로 PeerJS 연결/참가자 흐름은 이 개발 환경에서 검증하지 못했습니다.** 같은 브라우저 내 탭 간 연결과 봇으로만 확인. 배포 후 폰으로 꼭 리허설하세요.
