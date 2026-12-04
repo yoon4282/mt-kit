@@ -1,7 +1,16 @@
-import { answerText, ttsHints } from '../data/quiz';
+import { QUIZ_RULES, answerText, ttsHints } from '../data/quiz';
 import { findCategory, findQuestion, findType } from '../data/quizzes';
 import type { GameState, McView, Player, PublicView, RoundView, Team } from '../types';
 import { computeSpeedResult, remainingMs } from './reducer';
+import { penaltyFor } from './penalty';
+
+/** 버저가 잠긴 참가자별 남은 시간(ms) — 이미 풀린 잠금은 제외 */
+function lockRemaining(state: GameState): Record<string, number> {
+  const now = Date.now();
+  const out: Record<string, number> = {};
+  for (const [id, until] of Object.entries(state.buzzer.locks ?? {})) if (until > now) out[id] = until - now;
+  return out;
+}
 
 function roundView(state: GameState): RoundView {
   const { round } = state;
@@ -31,6 +40,7 @@ function roundView(state: GameState): RoundView {
     number: pos >= 0 ? pos + 1 : 0,
     total: cat?.questions.length ?? 0,
     phase: round.phase,
+    rule: round.kind ? QUIZ_RULES[round.kind] : '',
     zoom: round.zoom ?? 1,
     tts: round.tts ?? { seq: 0, rate: 1 },
     ttsHint: round.ttsHint ?? 1,
@@ -63,7 +73,8 @@ export function toPublicView(state: GameState, roomId: string): PublicView {
     mode: state.mode,
     players: Object.values(state.players).sort((a, b) => a.joinedAt - b.joinedAt),
     teams: state.teams,
-    buzzer: state.buzzer,
+    buzzer: { ...state.buzzer, locks: lockRemaining(state) },
+    penalty: penaltyFor(state),
     lastAward: state.history[state.history.length - 1] ?? null,
     round: roundView(state),
     timer: { durationMs: state.timer.durationMs, running: state.timer.running, remainingMs: remainingMs(state.timer) },

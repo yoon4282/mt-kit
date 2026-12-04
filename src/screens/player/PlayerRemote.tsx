@@ -4,6 +4,7 @@ import { clearIdentity, getIdentity } from '../../net/clientPeer';
 import { clearSession, loadSession, saveSession, touchSession } from '../../lib/session';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { useScoreToast } from './useScoreToast';
+import { penaltyText } from '../../game/penalty';
 import { uid } from '../../lib/ids';
 import { rankPlayers, rankTeams } from '../../game/selectors';
 import { TEAM_COLORS, TEAM_IDS, type Player, type PublicView, type TeamId } from '../../types';
@@ -152,7 +153,12 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
   const buzzIdx = me && view ? view.buzzer.order.findIndex((b) => b.playerId === me.id) : -1;
   const isOut = !!me && !!view?.buzzer.out.includes(me.id);
   const pressed = buzzIdx >= 0 || (!!view && pressedRound === view.buzzer.round);
-  const canBuzz = !!view && view.buzzer.open && !pressed && !isOut && status.kind === 'connected';
+  // 오답 패널티(잠금): 전광판이 보내 준 '남은 시간'을 이 폰의 시계로 카운트다운
+  const [lockUntil, setLockUntil] = useState(0);
+  const [lockTick, setLockTick] = useState(0);
+  const lockLeftMs = Math.max(0, lockUntil - Date.now());
+  const locked = lockLeftMs > 0;
+  const canBuzz = !!view && view.buzzer.open && !pressed && !isOut && !locked && status.kind === 'connected';
   const canAnswer = !!q && view?.round.phase === 'live' && q.input !== 'buzzer' && status.kind === 'connected' && !sending;
   const mine = myAnswer && q && myAnswer.qid === q.id ? myAnswer.value : null;
 
@@ -198,6 +204,25 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
     }, 4000);
     return () => window.clearTimeout(t);
   }, [pressedRound, buzzIdx]);
+
+  const myLockMs = me && view ? (view.buzzer.locks[me.id] ?? 0) : 0;
+  useEffect(() => {
+    if (myLockMs > 0) {
+      setLockUntil(Date.now() + myLockMs);
+      // 오답 처리로 순서에서 빠졌으니 잠금이 풀리면 다시 누를 수 있게 이번 눌림 기록을 지움
+      setPressedRound(-1);
+      buzzedRound.current = -1;
+    }
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (lockUntil <= Date.now()) return;
+    const t = window.setInterval(() => {
+      setLockTick((n) => n + 1);
+      if (Date.now() >= lockUntil) window.clearInterval(t);
+    }, 250);
+    return () => window.clearInterval(t);
+  }, [lockUntil]);
+  void lockTick;
 
   // MC 가 나/우리 팀에게 점수를 주면 "+20점!" 토스트 + 진동
   const scoreToast = useScoreToast(view, me, !bot);
@@ -340,6 +365,8 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
         </div>
       )}
       {header}
+      <MiniBoard view={view} me={me} />
+      <BuzzBanner view={view} me={me} />
       <div className="p-layout">
       <aside className="p-side">
         <MeCard view={view} me={me} compact={quizOn} teamLocked={teamLocked} onEditName={() => { setJoinError(null); setEditing('name'); }} onEditTeam={() => { setJoinError(null); setEditing('team'); }} />
@@ -360,10 +387,18 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
           </div>
 
           {view.round.phase === 'ready' ? (
-            <div className="p-wait">곧 문제가 나와요 👀</div>
+            <div className="p-wait">
+              곧 문제가 나와요 👀
+              {view.round.rule && <div className="p-rule">📌 {view.round.rule}</div>}
+              {view.penalty.on && view.round.question?.input === 'buzzer' && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
+            </div>
           ) : (
             <>
-              {q.prompt && !q.isMusic && q.input !== 'buzzer' && <div className="p-prompt">{q.prompt}</div>}
+              {/* 텍스트로 출제되는 문제는 폰에도 표시 — 줌인(사진)·음악·가사 낭독처럼 화면/소리로만 푸는 라운드는 숨김 */}
+              {q.prompt && !q.isMusic && !q.isZoom && !q.isTts && (
+                <div className={`p-prompt ${view.round.kind === 'chosung' ? 'chosung' : view.round.kind === 'emoji' ? 'emoji' : ''}`}>{q.prompt}</div>
+              )}
+              {q.input === 'buzzer' && view.penalty.on && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
               {/* 가사 낭독·음악: MC 가 공개한 단계별 힌트 */}
               {view.round.hints.length > 0 && (
                 <div className="p-hints">
@@ -382,6 +417,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                   onPress={buzz}
                   disabled={!canBuzz}
                   red={q.isZoom || q.isTts}
+                  lockSec={locked ? Math.ceil(lockLeftMs / 1000) : 0}
                   waitHint={
                     q.isMusic && view.round.phase === 'live'
                       ? '🎧 노래가 끝나면 버저가 열려요'
@@ -427,12 +463,16 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                 </div>
               )}
 
+              {q.input === 'choice' && view.round.phase === 'live' && (
+                <p className="p-change-note">답을 바꾸면 속도 기록이 갱신돼요</p>
+              )}
+
               <ResultLine view={view} me={me} mine={mine} />
             </>
           )}
         </section>
       ) : (
-        <Buzzer open={view.buzzer.open} pressed={pressed} isOut={isOut} buzzIdx={buzzIdx} onPress={buzz} disabled={!canBuzz} />
+        <Buzzer open={view.buzzer.open} pressed={pressed} isOut={isOut} buzzIdx={buzzIdx} onPress={buzz} disabled={!canBuzz} lockSec={locked ? Math.ceil(lockLeftMs / 1000) : 0} />
       )}
       </div>
       </div>
@@ -486,6 +526,7 @@ function Buzzer({
   disabled,
   waitHint,
   red,
+  lockSec = 0,
 }: {
   open: boolean;
   pressed: boolean;
@@ -497,14 +538,67 @@ function Buzzer({
   waitHint?: string;
   /** 줌인·가사 퀴즈: 대형 빨간 [버저 누르기!] */
   red?: boolean;
+  /** 오답 패널티로 잠긴 남은 초 (0 이면 잠금 아님) */
+  lockSec?: number;
 }) {
   return (
-    <button type="button" className={`buzzer ${red ? 'red' : ''} ${open && !isOut ? 'open' : ''} ${pressed ? 'pressed' : ''} ${pressed && buzzIdx < 0 ? 'sending' : ''} ${isOut ? 'out' : ''}`} onPointerDown={onPress} disabled={disabled}>
-      {isOut ? '이번 문제 기회 끝' : pressed ? (buzzIdx >= 0 ? `${buzzIdx + 1}번째로 눌렀어요!` : '전송 중...') : open ? (red ? '버저 누르기!' : '누르기!') : '대기 중'}
+    <button type="button" className={`buzzer ${red ? 'red' : ''} ${open && !isOut ? 'open' : ''} ${pressed ? 'pressed' : ''} ${pressed && buzzIdx < 0 ? 'sending' : ''} ${isOut ? 'out' : ''} ${lockSec > 0 ? 'locked' : ''}`} onPointerDown={onPress} disabled={disabled}>
+      {lockSec > 0 ? `🔒 ${lockSec}초 뒤에 다시!` : isOut ? '이번 문제 기회 끝' : pressed ? (buzzIdx >= 0 ? `${buzzIdx + 1}번째로 눌렀어요!` : '전송 중...') : open ? (red ? '버저 누르기!' : '누르기!') : '대기 중'}
       <small>
-        {isOut ? '다른 사람의 답을 기다려요' : open ? (pressed ? 'MC의 판정을 기다려요' : '가장 먼저 누르세요') : (waitHint ?? 'MC가 버저를 열면 누를 수 있어요')}
+        {lockSec > 0 ? '오답 패널티로 잠시 잠겼어요' : isOut ? '다른 사람의 답을 기다려요' : open ? (pressed ? 'MC의 판정을 기다려요' : '가장 먼저 누르세요') : (waitHint ?? 'MC가 버저를 열면 누를 수 있어요')}
       </small>
     </button>
+  );
+}
+
+/**
+ * 폰 상단 미니 전광판: 지금 모드(개인/팀)의 내 등수·총점과 1등·바로 위 순위와의 점수 차이.
+ * 동점은 같은 등수 (공동 1위 등)
+ */
+function MiniBoard({ view, me }: { view: PublicView; me: Player }) {
+  const team = view.mode === 'team';
+  const ranked = team ? rankTeams(view.teams) : rankPlayers(view.players);
+  const mine = team ? ranked.find((r) => (r.item as { teamId?: number }).teamId === me.team) : ranked.find((r) => (r.item as Player).id === me.id);
+  if (!mine) return null;
+  const score = (r: { item: unknown }) => (team ? (r.item as { teamScore: number }).teamScore : (r.item as Player).personalScore);
+  const myScore = score(mine);
+  const leader = ranked[0];
+  const above = [...ranked].reverse().find((r) => score(r) > myScore); // 나보다 점수가 높은 사람 중 가장 가까운 순위
+  const label = team ? `👥 ${view.teams.find((t) => t.teamId === me.team)?.teamName ?? '우리 팀'}` : '🙋 내';
+  const tie = ranked.filter((r) => r.rank === mine.rank).length > 1;
+  return (
+    <div className="mini-board" role="status">
+      <b>
+        {label} {tie ? '공동 ' : ''}
+        {mine.rank}위
+      </b>
+      <b className="mb-score">{myScore}점</b>
+      <span className="mb-gap">
+        {mine.rank === 1 ? (
+          tie ? '선두 그룹!' : `🥇 선두! 2위와 ${(ranked[1] ? myScore - score(ranked[1]) : 0)}점 차`
+        ) : (
+          `1위와 ${score(leader) - myScore}점 차${above && above !== leader ? ` · 바로 위와 ${score(above) - myScore}점` : ''}`
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** 누군가 버저를 먼저 누르면 모든 폰에 "1번: OO님 답변 중" 배너 */
+function BuzzBanner({ view, me }: { view: PublicView; me: Player }) {
+  const first = view.buzzer.order[0];
+  if (!first || view.round.phase === 'revealed') return null;
+  const who = view.players.find((p) => p.id === first.playerId);
+  if (!who) return null;
+  const mineFirst = who.id === me.id;
+  const myIdx = view.buzzer.order.findIndex((b) => b.playerId === me.id);
+  return (
+    <div key={first.playerId} className={`buzz-banner ${mineFirst ? 'mine' : ''}`} role="status">
+      <span className="bb-num">1번</span>
+      <b>{mineFirst ? '내가 답변 중! 말씀하세요 🎤' : `${who.name}님 답변 중`}</b>
+      {view.mode === 'team' && <small>{view.teams.find((t) => t.teamId === who.team)?.teamName}</small>}
+      {!mineFirst && myIdx > 0 && <small>내 순서 {myIdx + 1}번</small>}
+    </div>
   );
 }
 

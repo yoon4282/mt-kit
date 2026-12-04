@@ -79,6 +79,18 @@ export interface QuizType {
   categories: Category[];
 }
 
+/** 라운드 대기 화면에 보여 주는 퀴즈별 한 줄 규칙 */
+export const QUIZ_RULES: Record<QuizKind, string> = {
+  chosung: '초성을 보고 정답을 아는 사람이 먼저 버저! 오답이면 다음 순서에게 기회가 넘어가요',
+  ox: 'O 또는 X 를 골라요 — 정답을 맞힌 사람은 모두 득점!',
+  choice: '4개 보기 중 정답 선택 — 빨리 맞힐수록 높은 점수 (30점부터 1점씩 감소)',
+  emoji: '이모지를 보고 정답을 아는 사람이 먼저 버저! 오답이면 다음 순서에게 기회가 넘어가요',
+  speed: '문제를 읽고 가장 먼저 버저! 오답이면 다음 순서에게 기회가 넘어가요',
+  music: '노래가 끝나면 버저가 열려요 — 제목을 가장 먼저 맞히세요! (힌트가 늘수록 점수 ↓)',
+  zoom: '확대된 사진 조각을 보고 버저! 범위가 넓어질수록 점수가 내려가요 (+30 → +20 → +10)',
+  tts: '기계음 가사 낭독이 끝나면 버저가 열려요 — 노래를 맞히세요! (힌트가 늘수록 점수 ↓)',
+};
+
 /** 정답 텍스트 (보기 번호 → 보기 내용) */
 export function answerText(q: Question): string {
   if (q.input === 'choice') return `${q.answer + 1}번 · ${q.choices[q.answer]}`;

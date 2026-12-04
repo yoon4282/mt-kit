@@ -1,5 +1,6 @@
 import type { PublicView } from '../../types';
 import type { ZoomArt } from '../../data/quiz';
+import { penaltyText } from '../../game/penalty';
 import { ZoomFrame } from '../../components/ZoomFrame';
 import { TeamChip } from '../../components/TeamChip';
 import { TimerRing } from '../../components/TimerRing';
@@ -34,6 +35,8 @@ export function Stage({ view, art }: { view: PublicView; art?: ZoomArt }) {
           <div className="stage-emoji">{round.kindEmoji}</div>
           <h1>{q ? `${round.number}번 문제` : round.categoryName}</h1>
           <p>{q ? '곧 문제가 공개됩니다!' : 'MC가 문제를 고르는 중…'}</p>
+          {round.rule && <p className="rule-line">📌 {round.rule}</p>}
+          {view.penalty.on && q?.input === 'buzzer' && <p className="rule-line warn">⚠ {penaltyText(view.penalty)}</p>}
         </div>
       </div>
     );
@@ -99,6 +102,7 @@ export function Stage({ view, art }: { view: PublicView; art?: ZoomArt }) {
                   </div>
                 ))}
               </div>
+              {round.phase === 'live' && <p className="change-note">답을 바꾸면 속도 기록이 갱신돼요</p>}
             </>
           )}
         </div>

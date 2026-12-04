@@ -88,6 +88,12 @@ CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·
 - Wake Lock: `src/lib/useWakeLock.ts` (visibilitychange 재요청).
 - 검증: 헤드리스 크롬 2~3개 브라우저 컨텍스트(저장소 분리)로 실제 PeerJS 흐름을 돌려 25개 항목 통과(입장·새로고침 복구·PIN 도용 차단·팀 잠금·추방).
 
+### 폰 화면 · 패널티 (가독성·진행 명확성)
+- 오답 패널티: `GameState.penalties[퀴즈종류|'free']` (`PenaltyConfig`, `src/game/penalty.ts`), `SET_PENALTY` 액션(증감은 `pointsDelta`/`lockSecDelta`), `BUZZ_WRONG` 에서 감점(ScoreEvent, 되돌리기 가능) 또는 `buzzer.locks[playerId]`(잠금 해제 시각)를 설정하고 `BUZZ` 에서 잠금 중이면 거부. PublicView 로는 잠금이 '남은 ms' 로 변환돼 나가고 폰이 자기 시계로 카운트다운.
+- 한 줄 규칙: `QUIZ_RULES`(`src/data/quiz.ts`) → `RoundView.rule` → 폰 대기 화면·전광판 대기 화면.
+- 폰: `MiniBoard`(등수·점수 차), `BuzzBanner`(1번 선점자), 텍스트 문제 표시(줌인·음악·가사는 숨김).
+- 검증: 헤드리스 크롬 3개 컨텍스트(전광판+폰2)로 31개 항목 + 이전 기능 회귀(PIN 25, 피드백 20) 모두 통과.
+
 ## 5. 알려진 한계 · 주의
 
 1. **실제 폰 두 대로 PeerJS 연결/참가자 흐름은 이 개발 환경에서 검증하지 못했습니다.** 같은 브라우저 내 탭 간 연결과 봇으로만 확인. 배포 후 폰으로 꼭 리허설하세요.

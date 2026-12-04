@@ -644,3 +644,25 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   85% { opacity: 1; transform: translate(-50%, 0) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -16px) scale(.95); }
 }
+
+/* ───────── 가독성·진행 명확성: 규칙 문구 · 미니 전광판 · 선점자 배너 · 패널티 ───────── */
+.p-rule, .rule-line { margin: 10px auto 0; max-width: 34em; padding: 8px 12px; border-radius: 12px; background: rgba(255,255,255,.08); font-size: .95rem; font-weight: 700; line-height: 1.4; color: var(--text, #fff); }
+.rule-line { font-size: clamp(1.1rem, 2.2vw, 1.7rem); padding: 12px 20px; }
+.p-rule.warn, .rule-line.warn { background: rgba(255,159,67,.16); color: #ffcf9e; }
+.p-change-note, .change-note { text-align: center; font-weight: 800; color: #ffd54a; margin: 4px 0 0; font-size: .95rem; }
+.change-note { font-size: clamp(1rem, 2vw, 1.5rem); margin-top: 10px; }
+.p-prompt.chosung { font-size: 3.2rem; letter-spacing: .12em; font-weight: 900; text-align: center; }
+.p-prompt.emoji { font-size: 3.6rem; letter-spacing: .1em; text-align: center; }
+.mini-board { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 6px 12px; margin: 6px 0; border-radius: 12px; background: rgba(255,255,255,.07); border-left: 4px solid var(--team, #8b7bff); font-size: .85rem; position: sticky; top: 0; z-index: 20; backdrop-filter: blur(6px); }
+.mini-board .mb-score { font-size: 1rem; color: var(--team, #fff); }
+.mini-board .mb-gap { color: var(--muted, #aaa); font-size: .78rem; }
+.buzz-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; margin: 6px 0; border-radius: 14px; background: #ff9f43; color: #2b1a00; font-size: 1.05rem; animation: pop .25s ease-out; }
+.buzz-banner.mine { background: var(--go); color: #0d2b1f; }
+.buzz-banner .bb-num { background: rgba(0,0,0,.2); border-radius: 999px; padding: 1px 10px; font-weight: 900; }
+.buzz-banner small { opacity: .75; font-weight: 700; }
+.buzzer.locked { background: #3a2a1a; color: #ffcf9e; border-color: #ff9f43; animation: none; }
+.penalty-box { margin: 8px 0; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.05); display: flex; flex-direction: column; gap: 6px; }
+.penalty-box.on { background: rgba(255,159,67,.12); border: 1px solid rgba(255,159,67,.5); }
+.penalty-opts { display: flex; flex-direction: column; gap: 6px; }
+.penalty-opts .seg.sm button { padding: 4px 14px; font-size: .85rem; }
+.stepper { display: inline-flex; align-items: center; gap: 10px; }

@@ -1,8 +1,9 @@
-import { TEAM_IDS, type GameState, type Mode, type ScoreEvent, type SpeedResult, type TeamId, type TimerState } from '../types';
+import { TEAM_IDS, type GameState, type Mode, type PenaltyConfig, type ScoreEvent, type SpeedResult, type TeamId, type TimerState } from '../types';
 import type { QuizKind } from '../data/quiz';
 import { findCategory, findQuestion, findType } from '../data/quizzes';
 import { uid } from '../lib/ids';
 import { devicesOf } from './join';
+import { penaltyFor } from './penalty';
 
 // ───────────── 액션 ─────────────
 
@@ -27,6 +28,8 @@ export type McAction =
   | { type: 'BUZZER_LOCK' }
   | { type: 'BUZZER_RESET' }
   | { type: 'BUZZ_WRONG' }
+  /** 오답 패널티 설정 변경 (key: 퀴즈 종류 또는 'free') */
+  | { type: 'SET_PENALTY'; key: string; patch: Partial<PenaltyConfig> & { pointsDelta?: number; lockSecDelta?: number } }
   // 문제 진행
   | { type: 'PICK_CATEGORY'; kind: QuizKind; categoryId: string }
   | { type: 'LOAD_QUESTION'; questionId: string }
@@ -72,7 +75,7 @@ export type GameAction = McAction | SystemAction;
 
 const MC_ACTION_TYPES = new Set<McAction['type']>([
   'SET_MODE', 'AWARD', 'UNDO', 'RENAME_TEAM', 'RESET_SCORES', 'REMOVE_PLAYER', 'RESET_PIN', 'KICK_PLAYER', 'UNBAN', 'SET_TEAM_LOCK', 'SHOW_PODIUM',
-  'BUZZER_OPEN', 'BUZZER_LOCK', 'BUZZER_RESET', 'BUZZ_WRONG',
+  'BUZZER_OPEN', 'BUZZER_LOCK', 'BUZZER_RESET', 'BUZZ_WRONG', 'SET_PENALTY',
   'PICK_CATEGORY', 'LOAD_QUESTION', 'NEXT_QUESTION', 'RANDOM_QUESTION', 'PREV_QUESTION', 'START', 'CLOSE', 'REVEAL', 'END_ROUND',
   'SET_SHUFFLE', 'PLAY_CLIP', 'ZOOM_SET', 'ZOOM_WIDEN', 'TTS_PLAY', 'TTS_HINT_SET', 'TTS_HINT_MORE', 'TIMER_SET', 'TIMER_RESUME', 'TIMER_PAUSE', 'TIMER_RESET',
 ]);
@@ -99,7 +102,8 @@ export function createInitialState(): GameState {
     players: {},
     teams: TEAM_IDS.map((teamId) => ({ teamId, teamName: `${teamId}팀`, teamScore: 0 })),
     history: [],
-    buzzer: { open: false, order: [], out: [], round: 0 },
+    buzzer: { open: false, order: [], out: [], locks: {}, round: 0 },
+    penalties: {},
     round: {
       kind: null, categoryId: null, questionId: null, phase: 'ready',
       asked: [], used: [], shuffle: false, answers: {}, clip: { seq: 0, sec: null },
@@ -228,7 +232,7 @@ function loadQuestion(state: GameState, questionId: string, pushHistory: boolean
       tts: { seq: state.round.tts?.seq ?? 0, rate: 1 },
       ttsHint: 1, // 가사 낭독·음악: 항상 힌트 없이 시작
     },
-    buzzer: { ...state.buzzer, open: false, order: [], out: [] },
+    buzzer: { ...state.buzzer, open: false, order: [], out: [], locks: {} },
     timer: makeTimer(ref.type.defaultSec),
   };
 }
@@ -402,7 +406,7 @@ function reduce(state: GameState, action: GameAction): GameState {
 
     // ── 버저 ──
     case 'BUZZER_OPEN':
-      return { ...state, buzzer: { open: true, order: [], out: [], round: state.buzzer.round + 1 } };
+      return { ...state, buzzer: { open: true, order: [], out: [], locks: {}, round: state.buzzer.round + 1 } };
 
     case 'BUZZER_LOCK':
       return state.buzzer.open ? { ...state, buzzer: { ...state.buzzer, open: false } } : state;
@@ -414,6 +418,8 @@ function reduce(state: GameState, action: GameAction): GameState {
       const { buzzer } = state;
       if (!buzzer.open || !state.players[action.playerId]) return state;
       if (buzzer.out.includes(action.playerId)) return state;
+      // 오답 패널티(잠금) 중인 참가자는 잠금이 풀릴 때까지 누를 수 없음 (폰 화면을 우회해도 막힘)
+      if ((buzzer.locks?.[action.playerId] ?? 0) > action.at) return state;
       if (buzzer.order.some((b) => b.playerId === action.playerId)) return state;
       const first = buzzer.order.length === 0;
       return {
@@ -426,13 +432,48 @@ function reduce(state: GameState, action: GameAction): GameState {
 
     case 'BUZZ_WRONG': {
       // 1등 오답 → 제외하고 다음 사람에게 기회. 대기자가 없으면 타이머 재개
+      // 오답 패널티(퀴즈 종류별 옵션): 감점이면 이번 문제 참여 제외 + 점수 차감, 잠금이면 N초 뒤 다시 도전 가능
       const [first, ...rest] = state.buzzer.order;
       if (!first) return state;
-      return {
+      const pen = penaltyFor(state);
+      const lock = pen.on && pen.type === 'lock';
+      let next: GameState = {
         ...state,
-        buzzer: { ...state.buzzer, order: rest, out: [...state.buzzer.out, first.playerId] },
+        buzzer: {
+          ...state.buzzer,
+          order: rest,
+          out: lock ? state.buzzer.out : [...state.buzzer.out, first.playerId],
+          locks: lock ? { ...state.buzzer.locks, [first.playerId]: Date.now() + pen.lockSec * 1000 } : state.buzzer.locks,
+        },
         timer: rest.length === 0 && state.round.phase === 'live' ? resumeTimer(state.timer) : state.timer,
       };
+      if (pen.on && pen.type === 'points' && pen.points > 0) {
+        const p = state.players[first.playerId];
+        // 개인전이면 그 참가자의 개인 점수, 팀전이면 그 참가자의 팀 점수에서만 차감 (점수 규칙 동일)
+        const targetId = state.mode === 'individual' ? first.playerId : p ? String(p.team) : null;
+        if (targetId && (state.mode === 'team' || p)) {
+          const ev: ScoreEvent = { id: uid(), mode: state.mode, targetIds: [targetId], points: -pen.points, at: Date.now() };
+          next = applyScore(next, ev, 1);
+          next = { ...next, history: [...next.history, ev].slice(-MAX_HISTORY) };
+        }
+      }
+      return next;
+    }
+
+    case 'SET_PENALTY': {
+      const key = String(action.key).slice(0, 20);
+      const cur = { ...penaltyFor({ ...state, round: { ...state.round, kind: key === 'free' ? null : (key as QuizKind) } }) };
+      const pt = action.patch;
+      if (typeof pt.on === 'boolean') cur.on = pt.on;
+      if (pt.type === 'points' || pt.type === 'lock') cur.type = pt.type;
+      // [−]/[+] 버튼은 '지금 값 기준 증감'으로 보냄 (연타·지연으로 화면 값이 낡아도 어긋나지 않게)
+      if (Number.isFinite(pt.pointsDelta)) cur.points += pt.pointsDelta as number;
+      if (Number.isFinite(pt.lockSecDelta)) cur.lockSec += pt.lockSecDelta as number;
+      if (Number.isFinite(pt.points)) cur.points = Math.max(1, Math.min(100, Math.round(pt.points as number)));
+      if (Number.isFinite(pt.lockSec)) cur.lockSec = Math.round(pt.lockSec as number);
+      cur.points = Math.max(1, Math.min(100, Math.round(cur.points)));
+      cur.lockSec = Math.max(1, Math.min(60, Math.round(cur.lockSec)));
+      return { ...state, penalties: { ...state.penalties, [key]: cur } };
     }
 
     // ── 문제 진행 ──
@@ -443,7 +484,7 @@ function reduce(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         round: { ...state.round, kind: action.kind, categoryId: action.categoryId, questionId: null, phase: 'ready', asked: [], answers: {} },
-        buzzer: { ...state.buzzer, open: false, order: [], out: [] },
+        buzzer: { ...state.buzzer, open: false, order: [], out: [], locks: {} },
         timer: makeTimer(type.defaultSec),
       };
     }
@@ -523,7 +564,7 @@ function reduce(state: GameState, action: GameAction): GameState {
         // 버저 문제: 바로 열림. 음악 문제는 노래가 끝나면(CLIP_ENDED) 열림
         buzzer: isBuzzer
           ? fresh
-            ? { open: !isMusic && !isTts, order: [], out: [], round: state.buzzer.round + 1 }
+            ? { open: !isMusic && !isTts, order: [], out: [], locks: {}, round: state.buzzer.round + 1 }
             : { ...state.buzzer, open: isTts ? state.buzzer.open : true }
           : { ...state.buzzer, open: false },
         // 버저 문제는 타이머 없이 진행 (MC가 판정). O/X·4지선다만 타이머
@@ -557,7 +598,7 @@ function reduce(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         round: { ...state.round, kind: null, categoryId: null, questionId: null, phase: 'ready', asked: [], answers: {} },
-        buzzer: { ...state.buzzer, open: false, order: [], out: [] },
+        buzzer: { ...state.buzzer, open: false, order: [], out: [], locks: {} },
         timer: pauseTimer(state.timer),
       };
 

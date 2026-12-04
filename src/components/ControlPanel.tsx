@@ -120,9 +120,63 @@ export function ControlPanel({ view, send, compact }: Props) {
             순서 지우기
           </button>
         </div>
+        {/* 오답 패널티: 퀴즈 종류(라운드)별로 따로 켜고 끔 */}
+        <div className={`penalty-box ${view.penalty.on ? 'on' : ''}`}>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={view.penalty.on}
+              onChange={(e) => send({ type: 'SET_PENALTY', key: view.round.kind ?? 'free', patch: { on: e.target.checked } })}
+            />
+            <span className="slider" />
+            <b>오답 패널티 {view.penalty.on ? 'ON' : 'OFF'}</b>
+          </label>
+          <small className="muted">{view.round.kind ? `${view.round.kindEmoji} ${view.round.kindTitle}` : '자유 버저'} 라운드에만 적용</small>
+          {view.penalty.on && (
+            <div className="penalty-opts">
+              <div className="seg sm">
+                <button type="button" className={view.penalty.type === 'points' ? 'on' : ''} onClick={() => send({ type: 'SET_PENALTY', key: view.round.kind ?? 'free', patch: { type: 'points' } })}>
+                  감점
+                </button>
+                <button type="button" className={view.penalty.type === 'lock' ? 'on' : ''} onClick={() => send({ type: 'SET_PENALTY', key: view.round.kind ?? 'free', patch: { type: 'lock' } })}>
+                  잠금
+                </button>
+              </div>
+              <div className="stepper">
+                {view.penalty.type === 'points' ? (
+                  <>
+                    <button type="button" className="btn ghost xs" onClick={() => send({ type: 'SET_PENALTY', key: view.round.kind ?? 'free', patch: { pointsDelta: -5 } })}>
+                      −
+                    </button>
+                    <b>−{view.penalty.points}점</b>
+                    <button type="button" className="btn ghost xs" onClick={() => send({ type: 'SET_PENALTY', key: view.round.kind ?? 'free', patch: { pointsDelta: 5 } })}>
+                      +
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className="btn ghost xs" onClick={() => send({ type: 'SET_PENALTY', key: view.round.kind ?? 'free', patch: { lockSecDelta: -1 } })}>
+                      −
+                    </button>
+                    <b>{view.penalty.lockSec}초 잠금</b>
+                    <button type="button" className="btn ghost xs" onClick={() => send({ type: 'SET_PENALTY', key: view.round.kind ?? 'free', patch: { lockSecDelta: 1 } })}>
+                      +
+                    </button>
+                  </>
+                )}
+              </div>
+              <small className="muted">
+                {view.penalty.type === 'points'
+                  ? `오답 처리하면 ${view.mode === 'team' ? '그 팀' : '그 참가자'}에게 −${view.penalty.points}점 (되돌리기 가능), 이번 문제는 참여 제외`
+                  : `오답 처리하면 ${view.penalty.lockSec}초 동안 그 참가자의 버저가 잠기고, 이후 다시 도전할 수 있어요`}
+              </small>
+            </div>
+          )}
+        </div>
         {buzzOrder.length > 0 && (
           <button type="button" className="btn danger sm" onClick={() => send({ type: 'BUZZ_WRONG' })} title="1등을 제외하고 다음 사람에게 기회">
             ❌ 1등 오답 → 다음 순서
+            {view.penalty.on && (view.penalty.type === 'points' ? ` (−${view.penalty.points}점)` : ` (${view.penalty.lockSec}초 잠금)`)}
           </button>
         )}
         {buzzOrder.length > 0 && (

@@ -46,6 +46,17 @@ export interface ScoreEvent {
   at: number;
 }
 
+/** 오답 패널티 설정 (퀴즈 종류별로 따로 켜고 끔) */
+export interface PenaltyConfig {
+  on: boolean;
+  /** points: 오답 시 감점 / lock: 일정 시간 버저 잠금 */
+  type: 'points' | 'lock';
+  /** 감점 점수 (양수로 저장, 적용할 때 마이너스) */
+  points: number;
+  /** 잠금 시간(초) */
+  lockSec: number;
+}
+
 export interface BuzzEntry {
   playerId: string;
   at: number;
@@ -107,7 +118,11 @@ export interface GameState {
     out: string[];
     /** 버저를 열 때마다 1씩 증가 (봇 예약·폰 화면 갱신 기준) */
     round: number;
+    /** 오답 패널티(잠금)로 버저가 잠긴 참가자 → 잠금이 풀리는 시각(호스트 시계 epoch ms) */
+    locks: Record<string, number>;
   };
+  /** 퀴즈 종류별 오답 패널티 설정 (키: QuizKind 또는 'free' = 자유 버저) */
+  penalties: Record<string, PenaltyConfig>;
   round: RoundState;
   timer: TimerState;
   /** 전광판 순위 발표(시상대) 화면 */
@@ -157,6 +172,8 @@ export interface RoundView {
   kindTitle: string;
   kindEmoji: string;
   categoryName: string;
+  /** 이 퀴즈의 한 줄 규칙 (라운드 대기 화면에 표시) */
+  rule: string;
   /** 이번 카테고리에서 몇 번째 문제인지 (1부터) */
   number: number;
   total: number;
@@ -199,7 +216,10 @@ export interface PublicView {
   mode: Mode;
   players: Player[];
   teams: Team[];
-  buzzer: GameState['buzzer'];
+  /** locks: 기기 시계가 달라서 '남은 ms' 로 전송 (받은 폰이 자기 시계로 카운트다운) */
+  buzzer: Omit<GameState['buzzer'], 'locks'> & { locks: Record<string, number> };
+  /** 지금 퀴즈 종류의 오답 패널티 설정 */
+  penalty: PenaltyConfig;
   lastAward: ScoreEvent | null;
   round: RoundView;
   timer: TimerView;
