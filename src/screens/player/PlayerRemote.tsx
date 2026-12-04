@@ -8,6 +8,7 @@ import { penaltyText } from '../../game/penalty';
 import { uid } from '../../lib/ids';
 import { rankPlayers, rankTeams } from '../../game/selectors';
 import { TEAM_COLORS, TEAM_IDS, type Player, type PublicView, type TeamId } from '../../types';
+import type { ClientMsg } from '../../net/protocol';
 import { teamStyle } from '../../components/TeamChip';
 import { TimerRing } from '../../components/TimerRing';
 
@@ -371,6 +372,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
       <aside className="p-side">
         <MeCard view={view} me={me} compact={quizOn} teamLocked={teamLocked} onEditName={() => { setJoinError(null); setEditing('name'); }} onEditTeam={() => { setJoinError(null); setEditing('team'); }} />
         {view.podium && <div className="p-podium">🏆 순위 발표 중! 전광판을 보세요</div>}
+        {view.podium && <MyAwards view={view} me={me} />}
       </aside>
 
       <div className="p-main">
@@ -472,7 +474,11 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
           )}
         </section>
       ) : (
-        <Buzzer open={view.buzzer.open} pressed={pressed} isOut={isOut} buzzIdx={buzzIdx} onPress={buzz} disabled={!canBuzz} lockSec={locked ? Math.ceil(lockLeftMs / 1000) : 0} />
+        <>
+          {/* 대기 화면: 팀원 목록 + 팀 응원 버튼 (게이지 100% → 축하 이펙트 + MC 보너스 알림) */}
+          {!view.podium && <CheerPanel view={view} me={me} send={send} />}
+          <Buzzer open={view.buzzer.open} pressed={pressed} isOut={isOut} buzzIdx={buzzIdx} onPress={buzz} disabled={!canBuzz} lockSec={locked ? Math.ceil(lockLeftMs / 1000) : 0} />
+        </>
       )}
       </div>
       </div>
@@ -639,7 +645,7 @@ function MeCard({ view, me, compact, teamLocked, onEditName, onEditTeam }: { vie
         <div className={view.mode === 'team' ? 'active' : ''}>
           <small>우리 팀 점수</small>
           <b>{myTeam.teamScore}</b>
-          <small>{teamRank}위 / 4팀</small>
+          <small>{teamRank}위 / {view.teams.length}팀</small>
         </div>
       </div>
       {!compact && (
@@ -669,7 +675,8 @@ function JoinForm({
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [pin, setPin] = useState('');
-  const [team, setTeam] = useState<TeamId | null>(initial?.team ?? null);
+  // MC 가 팀 수를 줄여서 없어진 팀이면 다시 고르게
+  const [team, setTeam] = useState<TeamId | null>(initial?.team && view.teams.some((t) => t.teamId === initial.team) ? initial.team : null);
   const locked = view.teamLocked && mode !== 'new';
   const pinOk = mode !== 'new' || /^\d{4}$/.test(pin);
   const ok = name.trim().length > 0 && team !== null && pinOk && !(mode === 'team' && locked);
@@ -716,8 +723,8 @@ function JoinForm({
           <div className="label">
             소속 팀 {locked && <span title="MC 가 팀 변경을 잠갔어요">🔒 잠김</span>}
           </div>
-          <div className="team-pick">
-            {TEAM_IDS.map((t) => (
+          <div className={`team-pick n${view.teams.length}`}>
+            {view.teams.map(({ teamId: t }) => (
               <button
                 type="button"
                 key={t}
@@ -743,5 +750,125 @@ function JoinForm({
         </button>
       )}
     </form>
+  );
+}
+
+/** 응원 게이지를 채우는 데 필요한 횟수 (전광판 reducer 의 cheerGoal 과 같은 계산 — 화면 즉시 반응용 추정치) */
+const estimateGoal = (online: number) => Math.max(40, Math.min(250, online * 25));
+
+/**
+ * 대기 화면 팀 응원: 우리 팀 접속자 목록 + [팀 응원하기] 연타 버튼.
+ * 누른 횟수는 0.3초마다 모아서 전광판에 보내고, 화면 게이지는 기다리지 않고 바로 올라감
+ */
+function CheerPanel({ view, me, send }: { view: PublicView; me: Player; send: (m: ClientMsg) => boolean }) {
+  const key = String(me.team);
+  const team = view.teams.find((t) => t.teamId === me.team);
+  const members = view.players.filter((p) => p.team === me.team).sort((a, b) => Number(b.online) - Number(a.online) || a.joinedAt - b.joinedAt);
+  const online = members.filter((p) => p.online).length;
+  const server = view.cheer.gauge[key] ?? 0;
+  const lastSeq = view.cheer.last?.seq ?? 0;
+
+  const pending = useRef(0);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const [local, setLocal] = useState(0);
+  const [tapKey, setTapKey] = useState(0);
+  const [celebrate, setCelebrate] = useState(false);
+  const seenSeq = useRef(lastSeq);
+
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const n = pending.current;
+      if (!n) return;
+      pending.current = 0;
+      sendRef.current({ type: 'CHEER', taps: Math.min(10, n) });
+    }, 300);
+    return () => window.clearInterval(t);
+  }, []);
+  // 전광판 값이 오면 내 추정치는 버림
+  useEffect(() => setLocal(0), [server, lastSeq]);
+
+  // 우리 팀 게이지가 가득 참 → 축하 (폰마다 시계가 달라서 시각 대신 seq 변화로 판단)
+  useEffect(() => {
+    if (lastSeq <= seenSeq.current) return;
+    seenSeq.current = lastSeq;
+    if (view.cheer.last?.teamId !== me.team) return;
+    setCelebrate(true);
+    navigator.vibrate?.([80, 60, 80, 60, 240]);
+    const t = window.setTimeout(() => setCelebrate(false), 3500);
+    return () => window.clearTimeout(t);
+  }, [lastSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const shown = Math.min(server >= 100 ? 100 : 99, server + (local * 100) / estimateGoal(Math.max(1, online)));
+  const tap = () => {
+    pending.current += 1;
+    setLocal((n) => n + 1);
+    setTapKey((k) => k + 1);
+    navigator.vibrate?.(12);
+  };
+
+  return (
+    <section className={`cheer-panel ${celebrate ? 'celebrate' : ''}`}>
+      <div className="cheer-head">
+        <b>📣 {team?.teamName ?? '우리 팀'} 응원석</b>
+        <small className="muted">다음 라운드 준비 중</small>
+      </div>
+      <ul className="cheer-members">
+        {members.map((p) => (
+          <li key={p.id} className={`${p.online ? '' : 'off'} ${p.id === me.id ? 'me' : ''}`}>
+            <span className="dot" />
+            {p.name}
+            {p.id === me.id && <small> (나)</small>}
+          </li>
+        ))}
+      </ul>
+      <div className="cheer-gauge big" role="meter" aria-valuenow={Math.round(shown)} aria-valuemin={0} aria-valuemax={100} aria-label="우리 팀 응원 게이지">
+        <span style={{ width: `${shown}%` }} />
+        <em>{Math.floor(shown)}%</em>
+      </div>
+      <button type="button" className="cheer-btn" onPointerDown={tap}>
+        {tapKey > 0 && <span key={tapKey} className="cheer-pop" aria-hidden>+1</span>}
+        {celebrate ? '🎉 게이지 MAX! 🎉' : '📣 팀 응원하기!'}
+        <small>{celebrate ? 'MC 에게 보너스 알림이 갔어요' : '연타해서 100% 를 채우세요'}</small>
+      </button>
+      {view.teams.length > 1 && (
+        <div className="cheer-rivals">
+          {view.teams
+            .filter((t) => t.teamId !== me.team)
+            .map((t) => (
+              <div key={t.teamId} style={teamStyle(t.teamId)}>
+                <span>{t.teamName}</span>
+                <div className="cheer-gauge sm">
+                  <span style={{ width: `${Math.min(100, view.cheer.gauge[String(t.teamId)] ?? 0)}%` }} />
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
+      {celebrate && (
+        <div className="confetti phone" aria-hidden>
+          {Array.from({ length: 18 }, (_, i) => (
+            <i key={i} style={{ left: `${(i * 53) % 100}%`, animationDelay: `${(i % 6) * 0.07}s`, background: i % 2 ? TEAM_COLORS[me.team] : '#ffe347' }} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 순위 발표 때 내가 받은 특별상 */
+function MyAwards({ view, me }: { view: PublicView; me: Player }) {
+  const mine = (view.awards ?? []).filter((a) => a.playerId === me.id);
+  if (!mine.length) return null;
+  return (
+    <div className="p-awards">
+      {mine.map((a) => (
+        <div key={a.id} className="p-award">
+          <span>{a.emoji}</span>
+          <b>{a.title} 수상!</b>
+          <small>{a.value}</small>
+        </div>
+      ))}
+    </div>
   );
 }

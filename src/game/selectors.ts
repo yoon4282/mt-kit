@@ -1,7 +1,7 @@
 import { QUIZ_RULES, answerText, ttsHints } from '../data/quiz';
 import { findCategory, findQuestion, findType } from '../data/quizzes';
-import type { GameState, McView, Player, PublicView, RoundView, Team } from '../types';
-import { computeSpeedResult, remainingMs } from './reducer';
+import type { GameState, McView, Player, PlayerStats, PublicView, RoundView, SpecialAward, Team } from '../types';
+import { activeTeamIds, computeSpeedResult, remainingMs } from './reducer';
 import { penaltyFor } from './penalty';
 
 /** 버저가 잠긴 참가자별 남은 시간(ms) — 이미 풀린 잠금은 제외 */
@@ -72,7 +72,8 @@ export function toPublicView(state: GameState, roomId: string): PublicView {
     roomId,
     mode: state.mode,
     players: Object.values(state.players).sort((a, b) => a.joinedAt - b.joinedAt),
-    teams: state.teams,
+    // 실제로 쓰는 팀(teamCount)만 내보냄 → 폰·전광판·MC 화면이 모두 자동으로 2~8팀에 맞춰짐
+    teams: state.teams.filter((t) => activeTeamIds(state).includes(t.teamId)),
     buzzer: { ...state.buzzer, locks: lockRemaining(state) },
     penalty: penaltyFor(state),
     lastAward: state.history[state.history.length - 1] ?? null,
@@ -80,7 +81,78 @@ export function toPublicView(state: GameState, roomId: string): PublicView {
     timer: { durationMs: state.timer.durationMs, running: state.timer.running, remainingMs: remainingMs(state.timer) },
     podium: state.podium,
     teamLocked: !!state.teamLocked,
+    cheer: {
+      gauge: state.cheer?.gauge ?? {},
+      bursts: state.cheer?.bursts ?? {},
+      last: state.cheer?.last ?? null,
+    },
+    awards: state.podium ? computeAwards(state) : null,
   };
+}
+
+// ───────────── 특별상 자동 선정 ─────────────
+
+interface Tally extends PlayerStats {
+  /** 기여 점수 (개인전 점수 + 팀전에서 직접 맞혀 팀에 벌어 준 점수, 패널티 포함) */
+  points: number;
+  /** 버저로 맞힌 문제 수 */
+  buzzWins: number;
+}
+
+/** 참가자별 통계 + 점수 기록(history)에서 기여 점수·버저 정답 수 집계 (되돌리기한 점수는 자동 제외) */
+export function tallyPlayers(state: GameState): Record<string, Tally> {
+  const out: Record<string, Tally> = {};
+  const get = (id: string) =>
+    (out[id] ??= { buzz: 0, first: 0, wrong: 0, answered: 0, correct: 0, cheer: 0, ...(state.stats?.[id] as Partial<PlayerStats> | undefined), points: 0, buzzWins: 0 });
+  for (const id of Object.keys(state.players)) get(id);
+  const wins = new Map<string, Set<string>>();
+  for (const ev of state.history) {
+    if (ev.credit) for (const [id, pts] of Object.entries(ev.credit)) get(id).points += pts;
+    else if (ev.mode === 'individual') for (const id of ev.targetIds) get(id).points += ev.perTarget?.[id] ?? ev.points;
+    if (ev.buzzWin) {
+      // 같은 문제에 점수를 여러 번 줘도 정답 1번으로
+      const set = wins.get(ev.buzzWin) ?? new Set<string>();
+      set.add(ev.questionId ?? ev.id);
+      wins.set(ev.buzzWin, set);
+    }
+  }
+  for (const [id, set] of wins) get(id).buzzWins = set.size;
+  return out;
+}
+
+/** 순위 발표 때 보여 줄 특별상: 최고 득점 MVP · 광클 스피드상 · 최고 정답률상 · 응원단장상 · 용기상 */
+export function computeAwards(state: GameState): SpecialAward[] {
+  const tally = tallyPlayers(state);
+  const players = Object.values(state.players);
+  const awards: SpecialAward[] = [];
+  const pick = (score: (t: Tally) => number, tie: (t: Tally) => number = () => 0, ok: (t: Tally) => boolean = () => true) => {
+    let best: Player | null = null;
+    for (const p of players) {
+      const t = tally[p.id];
+      if (!ok(t) || score(t) <= 0) continue;
+      if (!best) best = p;
+      else {
+        const b = tally[best.id];
+        if (score(t) > score(b) || (score(t) === score(b) && (tie(t) > tie(b) || (tie(t) === tie(b) && p.joinedAt < best.joinedAt)))) best = p;
+      }
+    }
+    return best;
+  };
+  const add = (id: SpecialAward['id'], emoji: string, title: string, p: Player | null, value: (t: Tally) => string) => {
+    if (p) awards.push({ id, emoji, title, playerId: p.id, name: p.name, team: p.team, value: value(tally[p.id]) });
+  };
+
+  add('mvp', '👑', '최고 득점 MVP', pick((t) => t.points, (t) => t.buzzWins + t.correct), (t) => `기여 점수 ${t.points}점`);
+  add('speed', '⚡', '광클 스피드상', pick((t) => t.first, (t) => t.buzz), (t) => `버저 1등 ${t.first}회 · 총 ${t.buzz}회`);
+  // 정답률: O/X·4지선다 정답 + 버저 정답 / 시도(제출 + 버저 정답 + 버저 오답). 3번 이상 도전한 사람 중에서 (없으면 1번 이상)
+  const tries = (t: Tally) => t.answered + t.buzzWins + t.wrong;
+  const hits = (t: Tally) => t.correct + t.buzzWins;
+  const rate = (t: Tally) => (tries(t) ? hits(t) / tries(t) : 0);
+  const minTries = players.some((p) => tries(tally[p.id]) >= 3) ? 3 : 1;
+  add('accuracy', '🎯', '최고 정답률상', pick(rate, hits, (t) => tries(t) >= minTries), (t) => `정답률 ${Math.round(rate(t) * 100)}% (${hits(t)}/${tries(t)})`);
+  add('cheer', '📣', '응원단장상', pick((t) => t.cheer), (t) => `응원 ${t.cheer}번 연타`);
+  add('brave', '😅', '오답도 두렵지 않은 용기상', pick((t) => t.wrong, (t) => t.buzz), (t) => `버저 오답 ${t.wrong}회`);
+  return awards;
 }
 
 /** MC 에게만 보내는 스냅샷 — 비밀 정답지 포함 */
@@ -91,6 +163,7 @@ export function toMcView(state: GameState, roomId: string): McView {
     canUndo: state.history.length > 0,
     pinSet: Object.keys(state.pins ?? {}),
     banned: Object.entries(state.banned ?? {}).map(([clientId, name]) => ({ clientId, name })),
+    cheerPending: state.cheer?.pending ?? [],
     shuffle: state.round.shuffle,
     used: state.round.used,
     secret: q

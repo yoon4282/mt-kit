@@ -26,7 +26,8 @@ export function makeBots(state: GameState, count: number): GameAction[] {
   for (let i = 0; i < count; i++) {
     const name = pool[i] ?? `봇${botCount + i + 1}`;
     // 팀은 순서대로 고르게 배정
-    const team = TEAM_IDS[(botCount + i) % TEAM_IDS.length] as TeamId;
+    const count = Math.max(2, Math.min(TEAM_IDS.length, state.teamCount ?? 4));
+    const team = TEAM_IDS[(botCount + i) % count] as TeamId;
     actions.push({ type: 'PLAYER_JOIN', id: `bot-${uid()}`, name, team, isBot: true, at: now + i });
   }
   return actions;

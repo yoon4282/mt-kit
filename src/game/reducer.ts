@@ -1,4 +1,4 @@
-import { TEAM_IDS, type GameState, type Mode, type PenaltyConfig, type ScoreEvent, type SpeedResult, type TeamId, type TimerState } from '../types';
+import { DEFAULT_TEAMS, MAX_TEAMS, MIN_TEAMS, TEAM_IDS, type GameState, type Mode, type PenaltyConfig, type PlayerStats, type ScoreEvent, type SpeedResult, type TeamId, type TimerState } from '../types';
 import type { QuizKind } from '../data/quiz';
 import { findCategory, findQuestion, findType } from '../data/quizzes';
 import { uid } from '../lib/ids';
@@ -23,6 +23,10 @@ export type McAction =
   | { type: 'UNBAN'; clientId: string }
   | { type: 'SET_TEAM_LOCK'; on: boolean }
   | { type: 'SHOW_PODIUM'; on: boolean }
+  /** 팀 수 변경 (2~8). 줄이면 없어지는 팀의 참가자는 인원이 적은 팀으로 자동 이동 */
+  | { type: 'SET_TEAM_COUNT'; count: number }
+  /** 응원 게이지를 채운 팀에게 보너스 (points 0 = 보너스 없이 알림만 닫기) */
+  | { type: 'CHEER_BONUS'; teamId: TeamId; points: number }
   // 버저
   | { type: 'BUZZER_OPEN' }
   | { type: 'BUZZER_LOCK' }
@@ -69,12 +73,15 @@ export type SystemAction =
   | { type: 'CLIP_ENDED'; seq: number }
   /** 전광판 가사 낭독기: seq 번째 낭독이 끝남 (또는 낭독 오류) */
   | { type: 'TTS_ENDED'; seq: number }
+  /** 대기 화면 응원 버튼 연타 (전광판이 0.4초마다 모아서 한 번에 넣음): 기기 ID → 누른 횟수 */
+  | { type: 'CHEER'; taps: Record<string, number> }
   | { type: 'LOAD'; state: GameState };
 
 export type GameAction = McAction | SystemAction;
 
 const MC_ACTION_TYPES = new Set<McAction['type']>([
   'SET_MODE', 'AWARD', 'UNDO', 'RENAME_TEAM', 'RESET_SCORES', 'REMOVE_PLAYER', 'RESET_PIN', 'KICK_PLAYER', 'UNBAN', 'SET_TEAM_LOCK', 'SHOW_PODIUM',
+  'SET_TEAM_COUNT', 'CHEER_BONUS',
   'BUZZER_OPEN', 'BUZZER_LOCK', 'BUZZER_RESET', 'BUZZ_WRONG', 'SET_PENALTY',
   'PICK_CATEGORY', 'LOAD_QUESTION', 'NEXT_QUESTION', 'RANDOM_QUESTION', 'PREV_QUESTION', 'START', 'CLOSE', 'REVEAL', 'END_ROUND',
   'SET_SHUFFLE', 'PLAY_CLIP', 'ZOOM_SET', 'ZOOM_WIDEN', 'TTS_PLAY', 'TTS_HINT_SET', 'TTS_HINT_MORE', 'TIMER_SET', 'TIMER_RESUME', 'TIMER_PAUSE', 'TIMER_RESET',
@@ -116,8 +123,53 @@ export function createInitialState(): GameState {
     pins: {},
     teamLocked: false,
     banned: {},
+    teamCount: DEFAULT_TEAMS,
+    cheer: { gauge: {}, bursts: {}, last: null, pending: [] },
+    stats: {},
+    tallied: [],
   };
 }
+
+/** 예전 버전(4팀 고정·통계 없음)으로 저장된 상태를 지금 구조로 맞춤 */
+export function normalizeState(s: GameState): GameState {
+  const base = createInitialState();
+  const teams = TEAM_IDS.map((teamId) => s.teams?.find((t) => t.teamId === teamId) ?? base.teams[teamId - 1]);
+  const teamCount = clampTeamCount(s.teamCount ?? DEFAULT_TEAMS);
+  return {
+    ...s,
+    teams,
+    teamCount,
+    cheer: { ...base.cheer, ...s.cheer },
+    stats: s.stats ?? {},
+    tallied: s.tallied ?? [],
+  };
+}
+
+const clampTeamCount = (n: number) => Math.max(MIN_TEAMS, Math.min(MAX_TEAMS, Math.round(Number(n) || DEFAULT_TEAMS)));
+export const activeTeamIds = (state: Pick<GameState, 'teamCount'>) => TEAM_IDS.slice(0, clampTeamCount(state.teamCount)) as TeamId[];
+const isActiveTeam = (state: GameState, team: number) => activeTeamIds(state).includes(team as TeamId);
+
+/** 지금 인원이 가장 적은 팀 (팀 수를 줄이거나 없는 팀으로 들어올 때 배정) */
+function smallestTeam(state: GameState): TeamId {
+  const ids = activeTeamIds(state);
+  const count = (t: TeamId) => Object.values(state.players).filter((p) => p.team === t).length;
+  return ids.reduce((a, b) => (count(b) < count(a) ? b : a), ids[0]);
+}
+
+const EMPTY_STATS: PlayerStats = { buzz: 0, first: 0, wrong: 0, answered: 0, correct: 0, cheer: 0 };
+function bumpStats(state: GameState, id: string, patch: Partial<PlayerStats>): GameState {
+  const cur = { ...EMPTY_STATS, ...state.stats?.[id] };
+  for (const [k, v] of Object.entries(patch) as [keyof PlayerStats, number][]) cur[k] += v;
+  return { ...state, stats: { ...state.stats, [id]: cur } };
+}
+
+/** 응원 게이지: 팀 접속 인원이 많을수록 가득 채우는 데 더 많이 눌러야 함 (1명 40번 ~ 10명 250번) */
+export function cheerGoal(state: GameState, team: TeamId): number {
+  const online = Object.values(state.players).filter((p) => p.team === team && p.online).length;
+  return Math.max(40, Math.min(250, online * 25));
+}
+/** 한 번에 받는 응원 횟수 상한 (0.4초 묶음 기준 — 사람 손으로 가능한 속도) */
+const MAX_CHEER_TAPS = 20;
 
 const MAX_HISTORY = 300;
 const clampPoints = (n: number) => Math.max(-9999, Math.min(9999, Math.round(n)));
@@ -206,8 +258,35 @@ function autoScoreChoice(state: GameState): GameState {
     id: uid(), mode: state.mode, targetIds, points: SPEED_MAX_POINTS,
     perTarget: result.points, questionId: qid, at: Date.now(),
   };
+  // 특별상 집계: 개인전은 정답자 본인, 팀전은 팀에서 가장 빨리 맞힌 사람이 그 팀 점수에 기여한 것으로 기록
+  const credit: Record<string, number> = {};
+  if (result.mode === 'individual') Object.assign(credit, result.points);
+  else {
+    const seen = new Set<string>();
+    for (const o of result.order) {
+      const t = String(state.players[o.playerId].team);
+      if (seen.has(t) || result.points[t] === undefined) continue;
+      seen.add(t);
+      credit[o.playerId] = result.points[t];
+    }
+  }
+  ev.credit = credit;
   const next = applyScore(marked, ev, 1);
   return { ...next, history: [...state.history, ev].slice(-MAX_HISTORY) };
+}
+
+/** 정답 공개 때 O/X·4지선다 정답률 집계 (문제당 한 번) */
+function tallyAnswers(state: GameState): GameState {
+  const qid = state.round.questionId;
+  const q = findQuestion(qid)?.question;
+  if (!qid || !q || q.input === 'buzzer' || state.tallied?.includes(qid)) return state;
+  const correct = String(q.answer);
+  let next: GameState = { ...state, tallied: [...(state.tallied ?? []), qid].slice(-1000) };
+  for (const [id, a] of Object.entries(state.round.answers)) {
+    if (!state.players[id]) continue;
+    next = bumpStats(next, id, { answered: 1, correct: a.value === correct ? 1 : 0 });
+  }
+  return next;
 }
 
 /** 문제 불러오기: ready 단계로 두고 입력·버저·타이머 초기화 */
@@ -283,7 +362,9 @@ function reduce(state: GameState, action: GameAction): GameState {
       const prev = state.players[pid];
       const name = action.name.trim().slice(0, 12) || '이름없음';
       // 팀 변경 잠금 중이거나 다른 기기에서 이어받는 경우엔 기존 팀 유지 (게임 도중 이기는 팀으로 옮겨가기 방지)
-      const keepTeam = !!prev && (state.teamLocked || claimed);
+      const keepTeam = !!prev && (state.teamLocked || claimed) && isActiveTeam(state, prev.team);
+      // 지금 쓰지 않는 팀(팀 수를 줄였거나 예전 저장 정보)으로 들어오면 인원이 적은 팀으로
+      const team = isActiveTeam(state, action.team) ? action.team : smallestTeam(state);
       const pins = action.pinHash && !state.pins?.[pid] ? { ...state.pins, [pid]: action.pinHash } : state.pins;
       return {
         ...state,
@@ -292,9 +373,9 @@ function reduce(state: GameState, action: GameAction): GameState {
         players: {
           ...state.players,
           [pid]: prev
-            ? { ...prev, name, team: keepTeam ? prev.team : action.team, online: true } // 재입장: 점수 유지
+            ? { ...prev, name, team: keepTeam ? prev.team : team, online: true } // 재입장: 점수 유지
             : {
-                id: pid, name, team: action.team, personalScore: 0,
+                id: pid, name, team, personalScore: 0,
                 online: true, isBot: !!action.isBot, joinedAt: action.at,
               },
         },
@@ -352,6 +433,63 @@ function reduce(state: GameState, action: GameAction): GameState {
     case 'SET_TEAM_LOCK':
       return !!state.teamLocked === action.on ? state : { ...state, teamLocked: action.on };
 
+    case 'SET_TEAM_COUNT': {
+      const count = clampTeamCount(action.count);
+      if (count === state.teamCount) return state;
+      let next: GameState = { ...state, teamCount: count };
+      // 없어지는 팀: 점수 0 으로 정리하고, 소속 참가자는 인원이 적은 팀부터 차례로 이동
+      next = { ...next, teams: next.teams.map((t) => (t.teamId > count ? { ...t, teamScore: 0 } : t)) };
+      const moving = Object.values(next.players).filter((p) => p.team > count).sort((a, b) => a.joinedAt - b.joinedAt);
+      for (const p of moving) {
+        next = { ...next, players: { ...next.players, [p.id]: { ...p, team: smallestTeam(next) } } };
+      }
+      const gauge = Object.fromEntries(Object.entries(state.cheer?.gauge ?? {}).filter(([t]) => Number(t) <= count));
+      return { ...next, cheer: { ...next.cheer, gauge, pending: next.cheer.pending.filter((t) => t <= count) } };
+    }
+
+    case 'CHEER': {
+      // 대기 화면(퀴즈 없음·순위 발표 아님)에서만 응원 가능
+      if (state.round.kind || state.podium) return state;
+      let next = state;
+      const gauge = { ...state.cheer.gauge };
+      let { last, pending } = state.cheer;
+      const bursts = { ...state.cheer.bursts };
+      for (const [cid, raw] of Object.entries(action.taps)) {
+        const pid = resolvePlayerId(state, cid);
+        const p = state.players[pid];
+        const taps = Math.max(0, Math.min(MAX_CHEER_TAPS, Math.floor(Number(raw) || 0)));
+        if (!p || !taps || !isActiveTeam(state, p.team)) continue;
+        next = bumpStats(next, pid, { cheer: taps });
+        const key = String(p.team);
+        const value = (gauge[key] ?? 0) + (taps * 100) / cheerGoal(state, p.team);
+        if (value >= 100) {
+          // 가득 참! → 축하 이펙트 + MC 에게 보너스 알림, 게이지는 다시 0 부터
+          gauge[key] = 0;
+          bursts[key] = (bursts[key] ?? 0) + 1;
+          last = { teamId: p.team, seq: (last?.seq ?? 0) + 1, at: Date.now() };
+          if (!pending.includes(p.team)) pending = [...pending, p.team];
+        } else gauge[key] = Math.round(value * 10) / 10;
+      }
+      if (next === state) return state;
+      return { ...next, cheer: { gauge, bursts, last, pending } };
+    }
+
+    case 'CHEER_BONUS': {
+      if (!state.cheer.pending.includes(action.teamId)) return state;
+      const base = { ...state, cheer: { ...state.cheer, pending: state.cheer.pending.filter((t) => t !== action.teamId) } };
+      const points = clampPoints(action.points);
+      if (points <= 0) return base;
+      // 팀전: 그 팀 점수 / 개인전: 그 팀 참가자 모두에게
+      const targetIds =
+        state.mode === 'team'
+          ? [String(action.teamId)]
+          : Object.values(state.players).filter((p) => p.team === action.teamId).map((p) => p.id);
+      if (!targetIds.length) return base;
+      const ev: ScoreEvent = { id: uid(), mode: state.mode, targetIds, points, at: Date.now() };
+      const next = applyScore(base, ev, 1);
+      return { ...next, history: [...state.history, ev].slice(-MAX_HISTORY) };
+    }
+
     // ── 점수 ──
     case 'SET_MODE':
       return state.mode === action.mode ? state : { ...state, mode: action.mode };
@@ -363,10 +501,21 @@ function reduce(state: GameState, action: GameAction): GameState {
       const valid =
         state.mode === 'individual'
           ? action.targetIds.filter((id) => state.players[id])
-          : action.targetIds.filter((id) => TEAM_IDS.some((t) => String(t) === id));
+          : action.targetIds.filter((id) => activeTeamIds(state).some((t) => String(t) === id));
       const targetIds = [...new Set(valid)];
       if (!targetIds.length) return state;
       const ev: ScoreEvent = { id: uid(), mode: state.mode, targetIds, points, at: Date.now() };
+      if (state.round.questionId) ev.questionId = state.round.questionId;
+      // 특별상 집계: 개인전은 받은 사람, 팀전은 버저 1등이 그 팀이면 1등에게 기여 기록
+      const first = state.buzzer.order[0]?.playerId;
+      const firstP = first ? state.players[first] : undefined;
+      if (state.mode === 'individual') {
+        ev.credit = Object.fromEntries(targetIds.map((id) => [id, points]));
+        if (first && targetIds.includes(first) && points > 0) ev.buzzWin = first;
+      } else if (firstP && targetIds.includes(String(firstP.team))) {
+        ev.credit = { [firstP.id]: points };
+        if (points > 0) ev.buzzWin = firstP.id;
+      }
       const next = applyScore(state, ev, 1);
       return { ...next, history: [...state.history, ev].slice(-MAX_HISTORY) };
     }
@@ -388,6 +537,8 @@ function reduce(state: GameState, action: GameAction): GameState {
     }
 
     case 'RESET_SCORES': {
+      // 점수를 초기화하면 특별상 통계도 새로 시작 (리허설 기록이 남지 않게)
+      state = { ...state, stats: {}, tallied: [] };
       if (action.mode === 'individual') {
         const players = Object.fromEntries(
           Object.entries(state.players).map(([id, p]) => [id, { ...p, personalScore: 0 }]),
@@ -423,7 +574,7 @@ function reduce(state: GameState, action: GameAction): GameState {
       if (buzzer.order.some((b) => b.playerId === action.playerId)) return state;
       const first = buzzer.order.length === 0;
       return {
-        ...state,
+        ...bumpStats(state, action.playerId, { buzz: 1, first: first ? 1 : 0 }),
         buzzer: { ...buzzer, order: [...buzzer.order, { playerId: action.playerId, at: action.at }] },
         // 첫 버저가 들어오면 답변하는 동안 타이머 정지
         timer: first && state.round.phase === 'live' ? pauseTimer(state.timer) : state.timer,
@@ -438,7 +589,7 @@ function reduce(state: GameState, action: GameAction): GameState {
       const pen = penaltyFor(state);
       const lock = pen.on && pen.type === 'lock';
       let next: GameState = {
-        ...state,
+        ...bumpStats(state, first.playerId, { wrong: 1 }),
         buzzer: {
           ...state.buzzer,
           order: rest,
@@ -452,7 +603,7 @@ function reduce(state: GameState, action: GameAction): GameState {
         // 개인전이면 그 참가자의 개인 점수, 팀전이면 그 참가자의 팀 점수에서만 차감 (점수 규칙 동일)
         const targetId = state.mode === 'individual' ? first.playerId : p ? String(p.team) : null;
         if (targetId && (state.mode === 'team' || p)) {
-          const ev: ScoreEvent = { id: uid(), mode: state.mode, targetIds: [targetId], points: -pen.points, at: Date.now() };
+          const ev: ScoreEvent = { id: uid(), mode: state.mode, targetIds: [targetId], points: -pen.points, at: Date.now(), credit: { [first.playerId]: -pen.points } };
           next = applyScore(next, ev, 1);
           next = { ...next, history: [...next.history, ev].slice(-MAX_HISTORY) };
         }
@@ -586,12 +737,12 @@ function reduce(state: GameState, action: GameAction): GameState {
 
     case 'REVEAL':
       if (!state.round.questionId) return state;
-      return autoScoreChoice({
+      return tallyAnswers(autoScoreChoice({
         ...state,
         round: { ...state.round, phase: 'revealed' },
         buzzer: { ...state.buzzer, open: false },
         timer: pauseTimer(state.timer),
-      });
+      }));
 
     case 'END_ROUND':
       // 퀴즈 화면을 닫고 대기 화면으로 (출제 기록은 유지)

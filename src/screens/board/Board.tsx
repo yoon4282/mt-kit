@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { createInitialState, gameReducer, resolvePlayerId, type GameAction } from '../../game/reducer';
+import { createInitialState, gameReducer, normalizeState, resolvePlayerId, type GameAction } from '../../game/reducer';
 import { toMcView, toPublicView } from '../../game/selectors';
 import { scheduleBotAnswers, scheduleBotBuzzes } from '../../game/bots';
 import { HostNet, type HostStatus } from '../../net/hostPeer';
@@ -20,6 +20,7 @@ import { TtsSpeaker } from './TtsSpeaker';
 import { BoardTools } from './BoardTools';
 import { MusicPlayer } from './MusicPlayer';
 import { Podium } from './Podium';
+import { CheerBurst } from './CheerBurst';
 import { useBoardSounds } from './useBoardSounds';
 import { setMuted, unlockAudio } from '../../audio/sfx';
 import type { Media } from '../../data/quiz';
@@ -51,7 +52,7 @@ function restoreSession(): HostSession {
   const timer = s.timer ?? base.timer;
   return {
     ...saved,
-    state: {
+    state: normalizeState({
       ...base,
       ...s,
       players,
@@ -59,7 +60,7 @@ function restoreSession(): HostSession {
       round: { ...base.round, ...s.round, phase: s.round?.phase === 'live' ? 'closed' : (s.round?.phase ?? 'ready') },
       // 새로고침하면 타이머는 일시정지 상태로
       timer: { ...timer, running: false, endsAt: null },
-    },
+    }),
   };
 }
 
@@ -94,6 +95,18 @@ export function Board() {
   // 효과음
   useBoardSounds(state);
 
+  /** 응원 버튼 누른 횟수 모음 (기기 ID → 횟수) */
+  const cheerTaps = useRef(new Map<string, number>());
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const m = cheerTaps.current;
+      if (!m.size) return;
+      cheerTaps.current = new Map();
+      dispatch({ type: 'CHEER', taps: Object.fromEntries(m) });
+    }, 400);
+    return () => window.clearInterval(t);
+  }, []);
+
   /** 닉네임별 PIN 틀린 횟수 (무작위 대입 방지) */
   const pinAttempts = useRef<PinAttempts>(new Map());
 
@@ -116,6 +129,11 @@ export function Board() {
       onLeave: (id) => dispatch({ type: 'REMOVE_PLAYER', id: resolvePlayerId(stateRef.current, id) }),
       onBuzz: (playerId) => dispatch({ type: 'BUZZ', playerId, at: Date.now() }),
       onSubmit: (playerId, value) => dispatch({ type: 'SUBMIT', playerId, value, at: Date.now() }),
+      // 응원 연타는 메시지마다 상태를 바꾸지 않고 모아 두었다가 0.4초마다 한 번에 반영 (폰 전송량 절약)
+      onCheer: (playerId, taps) => {
+        const m = cheerTaps.current;
+        m.set(playerId, (m.get(playerId) ?? 0) + taps);
+      },
       onMcCommand: dispatch,
       onPresence: (id, online) => {
         // 같은 참가자를 조종하는 다른 기기가 아직 연결돼 있으면 오프라인 처리하지 않음
@@ -307,6 +325,7 @@ export function Board() {
       </main>
 
       <AwardToast view={publicView} />
+      <CheerBurst view={publicView} />
       {state.podium && <Podium view={publicView} onClose={() => dispatch({ type: 'SHOW_PODIUM', on: false })} />}
 
       <div className={`drawer ${panelOpen ? 'open' : ''}`}>
@@ -316,7 +335,7 @@ export function Board() {
           </button>
           {panelOpen && (
             <button type="button" className={`btn sm ${showTools ? 'on' : 'ghost'}`} onClick={() => setShowTools((v) => !v)}>
-              🛠 도구 (봇·팀 이름·초기화)
+              🛠 도구 (봇·QR 주소·초기화)
             </button>
           )}
         </div>

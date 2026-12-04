@@ -11,7 +11,7 @@
 |---|---|---|
 | 전광판(호스트) | `/` | 프로젝터. QR·문제·타이머·버저 순서·순위표 + 하단 접이식 MC 패널(폰 없이 혼자 시연 가능) |
 | MC 리모컨 | `?role=mc&room=방ID&key=MC키` | MC 폰. 비밀 정답·배점·진행 컨트롤 |
-| 참가자 | `?room=방ID` | 닉네임·팀(1~4팀) 선택 후 버저/답 제출 |
+| 참가자 | `?room=방ID` | 닉네임·팀(2~8팀, MC 설정) 선택 후 버저/답 제출 · 대기 중엔 팀 응원 |
 
 - **점수 규칙:** 개인전 점수(`personalScore`)와 팀전 점수(`teamScore`)는 완전히 별개. 모드(개인전/팀전)에 따라 한쪽에만 누적됩니다.
 - **MC 배점:** +10/+20/+30/+50/−10 프리셋 + 직접 입력.
@@ -98,6 +98,13 @@ CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·
 - `src/net/ice.ts` 의 `PEER_CONFIG`(STUN + Metered TURN `standard.relay.metered.ca`)를 호스트·클라이언트 `new Peer(...)` 에 넘김. **`global.relay.metered.ca` 는 이 계정에서 allocate 오류**라 `standard` 호스트를 씀(헤드리스 크롬 RTCPeerConnection relay 테스트로 확인, 틀린 비밀번호는 거부됨).
 - TURN 아이디·비밀번호는 코드에 직접 들어 있어 공개 저장소에 노출됩니다(사용자 결정). 무료 한도 소진·악용이 걱정되면 Metered 에서 키 재발급 후 `ice.ts` 수정.
 - 점검: `?relay=1`(폰은 `&relay=1`)로 열면 `iceTransportPolicy: 'relay'` 로 TURN 경유만 허용 — 강제 relay 로 전체 흐름 20개 시나리오 통과 확인.
+
+### 팀 수 · 응원 · 특별상 · 다크 테마
+- 팀: `TEAM_IDS` 는 1~8, `GameState.teams` 에는 항상 8팀이 있고 `teamCount`(2~8, 기본 4)개만 사용. `toPublicView` 가 앞의 `teamCount` 팀만 내보내므로 화면은 `view.teams` 만 쓰면 됨. `SET_TEAM_COUNT`(줄이면 참가자 자동 이동·없어지는 팀 점수 0), `PLAYER_JOIN` 은 쓰지 않는 팀이면 인원이 적은 팀으로 배정. 예전 저장 상태는 `normalizeState` 로 보정(`Board.restoreSession`).
+- 응원: 폰 `CheerPanel` 이 0.3초마다 `CHEER {taps}` 전송 → `HostNet` 이 속도 제한(0.15초·10회) → 전광판이 0.4초마다 모아서 `CHEER` 액션 1번(브로드캐스트 폭주 방지). 대기 화면(`round.kind === null` && !podium)에서만 반영. 100% → `cheer.last.seq` 증가(전광판 `CheerBurst`, 폰 진동·꽃가루) + `cheer.pending`(MC `CHEER_BONUS`). 목표 횟수 `cheerGoal` = 접속 인원 × 25 (40~250).
+- 특별상: `GameState.stats`(버저·1등·오답·O/X·4지선다 제출/정답·응원) + `ScoreEvent.credit`/`buzzWin`(누가 그 점수를 벌었나) → `selectors.computeAwards`. history 에서 계산하므로 UNDO 가 자동 반영. `RESET_SCORES` 시 통계도 초기화.
+- 테마: `styles.css` 상단 토큰(`--bg` 등) + 파일 끝 "고대비 네온 다크 보강" 블록.
+- 음성 인식(Web Speech Recognition) 라운드는 아직 없음(가사 낭독은 음성 '합성'만 사용).
 
 ## 5. 알려진 한계 · 주의
 

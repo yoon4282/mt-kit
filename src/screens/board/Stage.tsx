@@ -2,7 +2,7 @@ import type { PublicView } from '../../types';
 import type { ZoomArt } from '../../data/quiz';
 import { penaltyText } from '../../game/penalty';
 import { ZoomFrame } from '../../components/ZoomFrame';
-import { TeamChip } from '../../components/TeamChip';
+import { TeamChip, teamStyle } from '../../components/TeamChip';
 import { TimerRing } from '../../components/TimerRing';
 
 const CHOICE_COLORS = ['#ff5d73', '#4dabff', '#ffc94d', '#4ee0a1'];
@@ -211,14 +211,23 @@ function FreeStage({ view }: { view: PublicView }) {
         <div className="stage-emoji">🎉</div>
         <h1>MT 레크리에이션</h1>
         <p>QR 코드를 찍고 닉네임과 팀을 골라 입장하세요!</p>
-        <div className="team-count">
-          {view.teams.map((t) => (
-            <div key={t.teamId}>
-              <TeamChip team={t.teamId} label={t.teamName} />
-              <b>{view.players.filter((p) => p.team === t.teamId).length}명</b>
-            </div>
-          ))}
+        <div className={`team-count cheer-board n${view.teams.length}`}>
+          {view.teams.map((t) => {
+            const g = Math.min(100, view.cheer.gauge[String(t.teamId)] ?? 0);
+            const bursts = view.cheer.bursts[String(t.teamId)] ?? 0;
+            return (
+              <div key={t.teamId} className="cheer-team" style={teamStyle(t.teamId)}>
+                <TeamChip team={t.teamId} label={t.teamName} />
+                <b>{view.players.filter((p) => p.team === t.teamId && p.online).length}명</b>
+                <div className="cheer-gauge" role="meter" aria-valuenow={Math.round(g)} aria-valuemin={0} aria-valuemax={100} aria-label={`${t.teamName} 응원 게이지`}>
+                  <span style={{ width: `${g}%` }} />
+                </div>
+                <small>📣 {Math.round(g)}%{bursts > 0 && ` · MAX ${bursts}회`}</small>
+              </div>
+            );
+          })}
         </div>
+        <p className="cheer-tip">📱 폰에서 <b>팀 응원하기</b>를 연타해 게이지를 100% 채우면 보너스 찬스!</p>
       </div>
     );
   }
