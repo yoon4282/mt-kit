@@ -34,6 +34,8 @@ export type ClientMsg =
   | { type: 'BUZZ' }
   /** O/X: 'O'|'X', 4지선다: '0'~'3' */
   | { type: 'SUBMIT'; value: string }
+  /** 대기 화면 팀 응원 버튼 (폰이 0.3초마다 누른 횟수를 모아서 보냄) */
+  | { type: 'CHEER'; taps: number }
   | { type: 'MC_CMD'; action: McAction }
   | { type: 'PING' };
 

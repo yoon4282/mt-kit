@@ -2,14 +2,23 @@ import type { InputKind, QuizKind } from './data/quiz';
 
 // ───────────── 공통 도메인 타입 ─────────────
 
-export const TEAM_IDS = [1, 2, 3, 4] as const;
+/** 최대 8팀까지 (실제로 쓰는 팀 수는 GameState.teamCount, MC 가 2~8 사이로 조절) */
+export const TEAM_IDS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 export type TeamId = (typeof TEAM_IDS)[number];
+export const MIN_TEAMS = 2;
+export const MAX_TEAMS = TEAM_IDS.length;
+export const DEFAULT_TEAMS = 4;
 
+/** 어두운 현장에서도 잘 구분되는 고대비 네온 팀 색 */
 export const TEAM_COLORS: Record<TeamId, string> = {
-  1: '#ff5d73',
-  2: '#4dabff',
-  3: '#ffc94d',
-  4: '#4ee0a1',
+  1: '#ff4d79',
+  2: '#3db4ff',
+  3: '#ffd23d',
+  4: '#3dffa8',
+  5: '#b47bff',
+  6: '#ff8a3d',
+  7: '#2ee6e6',
+  8: '#ff7be5',
 };
 
 /** 개인전 / 팀전 — 점수는 모드별로 완전히 독립 */
@@ -37,13 +46,59 @@ export interface Team {
 export interface ScoreEvent {
   id: string;
   mode: Mode;
-  targetIds: string[]; // 개인전: playerId, 팀전: "1"~"4"
+  targetIds: string[]; // 개인전: playerId, 팀전: "1"~"8"
   points: number;
   /** 대상마다 점수가 다를 때 (4지선다 스피드 자동 채점) */
   perTarget?: Record<string, number>;
-  /** 자동 채점한 문제 ID */
+  /** 자동 채점한 문제 ID (또는 점수를 줄 때 진행 중이던 문제) */
   questionId?: string;
+  /**
+   * 특별상 집계용: 이 점수에 기여한 참가자 → 점수. 팀전 점수도 버저 1등·스피드 1등 등 실제로 맞힌 사람에게 기록.
+   * (기록이 history 에 있으므로 되돌리기 하면 집계에서도 함께 빠짐)
+   */
+  credit?: Record<string, number>;
+  /** 버저 1등이 맞혀서 받은 점수면 그 참가자 ID (정답률 집계용) */
+  buzzWin?: string;
   at: number;
+}
+
+/** 참가자별 활동 통계 (게임 종료 특별상 자동 선정용) */
+export interface PlayerStats {
+  /** 버저를 누른 횟수 (문제당 1회) */
+  buzz: number;
+  /** 버저 1등 횟수 */
+  first: number;
+  /** 버저 오답 처리 횟수 */
+  wrong: number;
+  /** O/X·4지선다 제출 / 정답 수 (정답 공개 때 집계) */
+  answered: number;
+  correct: number;
+  /** 응원 버튼 누른 횟수 */
+  cheer: number;
+}
+
+/** 대기 화면 팀 응원 게이지 */
+export interface CheerState {
+  /** 팀 ID → 게이지 0~100 */
+  gauge: Record<string, number>;
+  /** 팀 ID → 게이지를 가득 채운 횟수 */
+  bursts: Record<string, number>;
+  /** 마지막으로 게이지가 가득 찬 팀 (seq 가 바뀌면 축하 이펙트) */
+  last: { teamId: TeamId; seq: number; at: number } | null;
+  /** MC 가 보너스를 줄지 정하지 않은 팀 (MC 화면 알림) */
+  pending: TeamId[];
+}
+
+/** 게임 종료 특별상 */
+export interface SpecialAward {
+  id: 'mvp' | 'speed' | 'accuracy' | 'cheer' | 'brave';
+  emoji: string;
+  title: string;
+  playerId: string;
+  name: string;
+  team: TeamId;
+  /** 수상 근거 (예: "120점", "정답률 86% (6/7)") */
+  value: string;
 }
 
 /** 오답 패널티 설정 (퀴즈 종류별로 따로 켜고 끔) */
@@ -141,6 +196,14 @@ export interface GameState {
   teamLocked: boolean;
   /** MC 가 추방한 기기 ID → 닉네임. 같은 기기의 재입장을 막음 */
   banned: Record<string, string>;
+  /** 실제로 쓰는 팀 수 (2~8). teams 배열에는 8팀이 모두 들어 있고 앞에서부터 teamCount 개만 사용 */
+  teamCount: number;
+  /** 대기 화면 팀 응원 게이지 */
+  cheer: CheerState;
+  /** 참가자별 활동 통계 (특별상) */
+  stats: Record<string, PlayerStats>;
+  /** O/X·4지선다 정답률을 이미 집계한 문제 ID */
+  tallied: string[];
 }
 
 // ───────────── 네트워크 스냅샷 ─────────────
@@ -226,6 +289,10 @@ export interface PublicView {
   podium: boolean;
   /** 팀 변경 잠금 중이면 폰에서 팀 변경 버튼 비활성화 */
   teamLocked: boolean;
+  /** 대기 화면 응원 게이지 (teams 에 있는 팀만) */
+  cheer: Pick<CheerState, 'gauge' | 'bursts' | 'last'>;
+  /** 순위 발표(podium) 중일 때만: 자동 선정된 특별상 */
+  awards: SpecialAward[] | null;
 }
 
 export interface McSecret {
@@ -259,4 +326,6 @@ export interface McView extends PublicView {
   pinSet: string[];
   /** 추방된 기기 목록 (추방 해제용) */
   banned: { clientId: string; name: string }[];
+  /** 응원 게이지를 채워 보너스 결정을 기다리는 팀 */
+  cheerPending: TeamId[];
 }

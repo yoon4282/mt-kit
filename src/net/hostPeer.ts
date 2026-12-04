@@ -19,6 +19,8 @@ export interface HostCallbacks {
   onLeave(playerId: string): void;
   onBuzz(playerId: string): void;
   onSubmit(playerId: string, value: string): void;
+  /** 대기 화면 응원 버튼 연타 (taps: 폰이 0.3초 동안 모아 보낸 횟수) */
+  onCheer?(playerId: string, taps: number): void;
   onMcCommand(action: McAction): void;
   onPresence(playerId: string, online: boolean): void;
   onConnections(counts: { players: number; mcs: number }): void;
@@ -28,6 +30,8 @@ interface Tracked {
   conn: DataConnection;
   meta: ConnMeta;
   lastSeen: number;
+  /** 응원 메시지 속도 제한용: 마지막으로 받은 시각 */
+  lastCheer?: number;
 }
 
 /**
@@ -181,6 +185,15 @@ export class HostNet {
       case 'SUBMIT':
         if (role === 'player' && typeof msg.value === 'string' && msg.value.length <= 2) this.cb.onSubmit(clientId, msg.value);
         return;
+      case 'CHEER': {
+        // 너무 자주 오거나(0.15초 이내) 한 번에 너무 많으면 무시 — 매크로·조작 방지
+        if (role !== 'player' || typeof msg.taps !== 'number' || !(msg.taps > 0)) return;
+        const now = Date.now();
+        if (t.lastCheer && now - t.lastCheer < 150) return;
+        t.lastCheer = now;
+        this.cb.onCheer?.(clientId, Math.min(10, Math.floor(msg.taps)));
+        return;
+      }
       case 'MC_CMD':
         if (role === 'mc' && this.mcs.has(t) && isMcAction(msg.action)) this.cb.onMcCommand(msg.action);
         return;

@@ -32,7 +32,7 @@ function parseYoutubeId(s: string): string | null {
   return m ? m[1] : null;
 }
 
-/** 전광판 패널 전용 도구: 곡 구간 조정, 시연용 봇, 팀 이름, 초기화, QR 주소 */
+/** 전광판 패널 전용 도구: 곡 구간 조정, 시연용 봇, 초기화, QR 주소 (팀 수·이름은 ControlPanel 의 팀 설정) */
 export function BoardTools({ state, dispatch, dispatchMany, baseUrl, setBaseUrl, onNewRoom, playerUrl, song }: Props) {
   const [urlDraft, setUrlDraft] = useState(baseUrl);
   const [ytDraft, setYtDraft] = useState('');
@@ -108,6 +108,15 @@ export function BoardTools({ state, dispatch, dispatchMany, baseUrl, setBaseUrl,
           >
             봇 모두 퇴장
           </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={!bots.length || !!state.round.kind || state.podium}
+            title="대기 화면에서만 응원할 수 있어요"
+            onClick={() => dispatch({ type: 'CHEER', taps: Object.fromEntries(bots.map((b) => [b.id, 4 + Math.floor(Math.random() * 8)])) })}
+          >
+            📣 봇 응원 연타
+          </button>
         </div>
         <p className="hint">버저가 열리면 0.4~3초 사이에 누르고, O/X·4지선다는 60% 확률로 정답을 골라요.</p>
         <p className="hint">
@@ -117,21 +126,6 @@ export function BoardTools({ state, dispatch, dispatchMany, baseUrl, setBaseUrl,
           </a>{' '}
           (탭 하나 = 참가자 한 명)
         </p>
-      </section>
-
-      <section className="ctl-section">
-        <h4>팀 이름</h4>
-        <div className="team-names">
-          {state.teams.map((t) => (
-            <input
-              key={`${t.teamId}-${t.teamName}`}
-              defaultValue={t.teamName}
-              maxLength={10}
-              onBlur={(e) => e.target.value !== t.teamName && dispatch({ type: 'RENAME_TEAM', teamId: t.teamId, name: e.target.value })}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            />
-          ))}
-        </div>
       </section>
 
       <section className="ctl-section">
@@ -161,10 +155,10 @@ export function BoardTools({ state, dispatch, dispatchMany, baseUrl, setBaseUrl,
       <section className="ctl-section">
         <h4>초기화</h4>
         <div className="row">
-          <button type="button" className="btn ghost" onClick={() => confirmDo('개인 점수를 모두 0점으로 만들까요?', () => dispatch({ type: 'RESET_SCORES', mode: 'individual' }))}>
+          <button type="button" className="btn ghost" onClick={() => confirmDo('개인 점수를 모두 0점으로 만들까요?\n(특별상 집계 기록도 함께 초기화돼요)', () => dispatch({ type: 'RESET_SCORES', mode: 'individual' }))}>
             개인 점수 초기화
           </button>
-          <button type="button" className="btn ghost" onClick={() => confirmDo('팀 점수를 모두 0점으로 만들까요?', () => dispatch({ type: 'RESET_SCORES', mode: 'team' }))}>
+          <button type="button" className="btn ghost" onClick={() => confirmDo('팀 점수를 모두 0점으로 만들까요?\n(특별상 집계 기록도 함께 초기화돼요)', () => dispatch({ type: 'RESET_SCORES', mode: 'team' }))}>
             팀 점수 초기화
           </button>
           <button type="button" className="btn danger" onClick={() => confirmDo('새 방을 만들까요? 참가자·점수가 모두 사라지고 QR 코드가 바뀝니다.', onNewRoom)}>

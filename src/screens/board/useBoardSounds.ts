@@ -41,6 +41,9 @@ export function useBoardSounds(state: GameState) {
 
     // 순위 발표
     if (state.podium && !p.podium) sfx.fanfare();
+
+    // 응원 게이지 MAX
+    if ((state.cheer?.last?.seq ?? 0) > (p.cheer?.last?.seq ?? 0)) sfx.fanfare();
   }, [state]);
 
   // 마지막 5초 째깍

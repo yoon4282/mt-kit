@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { McAction } from '../game/reducer';
 import { correctPlayerIds, describeAward } from '../game/selectors';
 import { TTS_HINT_SCORES } from '../data/quiz';
-import type { McView, Mode } from '../types';
+import { MAX_TEAMS, MIN_TEAMS, type McView, type Mode } from '../types';
 import { TeamChip, teamStyle } from './TeamChip';
 
 const PRESETS = [10, 20, 30, 50, -10];
@@ -79,6 +79,30 @@ export function ControlPanel({ view, send, compact }: Props) {
 
   return (
     <div className={`control ${compact ? 'compact' : ''}`}>
+      {/* 응원 게이지를 가득 채운 팀 → 보너스 줄지 MC 가 결정 */}
+      {view.cheerPending.map((teamId) => {
+        const t = view.teams.find((x) => x.teamId === teamId);
+        if (!t) return null;
+        return (
+          <section key={teamId} className="ctl-section cheer-alert" style={teamStyle(teamId)}>
+            <b>📣 {t.teamName} 응원 게이지 MAX!</b>
+            <small className="muted">
+              보너스를 줄까요? ({view.mode === 'team' ? '팀 점수' : '그 팀 참가자 모두 개인 점수'}에 반영 · 되돌리기 가능)
+            </small>
+            <div className="row">
+              {[5, 10, 20].map((n) => (
+                <button type="button" key={n} className="btn go sm" onClick={() => send({ type: 'CHEER_BONUS', teamId, points: n })}>
+                  +{n}
+                </button>
+              ))}
+              <button type="button" className="btn ghost sm" onClick={() => send({ type: 'CHEER_BONUS', teamId, points: 0 })}>
+                보너스 없이 닫기
+              </button>
+            </div>
+          </section>
+        );
+      })}
+
       {/* ① 모드 전환 */}
       <section className="ctl-section">
         <div className="seg">
@@ -93,6 +117,9 @@ export function ControlPanel({ view, send, compact }: Props) {
           {view.podium ? '🏆 순위 발표 닫기' : `🏆 ${view.mode === 'individual' ? '개인' : '팀'} 순위 발표`}
         </button>
       </section>
+
+      {/* 팀 수(2~8)·팀 이름 */}
+      <TeamSettings view={view} send={send} />
 
       {/* 팀 변경 잠금: 게임 도중 이기는 팀으로 옮겨가는 것 방지 */}
       <section className="ctl-section lock-section">
@@ -352,5 +379,61 @@ export function ControlPanel({ view, send, compact }: Props) {
         </div>
       </section>
     </div>
+  );
+}
+
+/** 팀 설정: 팀 수 2~8 조절 + 팀 이름 변경 (전광판 패널·MC 폰 공용) */
+function TeamSettings({ view, send }: { view: McView; send: (a: McAction) => void }) {
+  const count = view.teams.length;
+  const change = (next: number) => {
+    if (next < MIN_TEAMS || next > MAX_TEAMS || next === count) return;
+    if (next < count) {
+      const removed = view.teams.slice(next);
+      const moving = view.players.filter((p) => p.team > next).length;
+      const scored = removed.some((t) => t.teamScore !== 0);
+      const msg = [
+        `${removed.map((t) => t.teamName).join(', ')} 을(를) 없앨까요?`,
+        moving ? `소속 참가자 ${moving}명은 인원이 적은 팀으로 자동 이동해요.` : '',
+        scored ? '없어지는 팀의 팀 점수는 0점이 돼요.' : '',
+      ].filter(Boolean).join('\n');
+      if ((moving || scored) && !window.confirm(msg)) return;
+    }
+    send({ type: 'SET_TEAM_COUNT', count: next });
+  };
+  return (
+    <details className="ctl-section team-settings">
+      <summary>
+        🏳️ 팀 설정 <span className="muted">({count}팀 · 팀 수·이름 변경)</span>
+      </summary>
+      <div className="row team-count-row">
+        <span>팀 수</span>
+        <button type="button" className="btn sm" disabled={count <= MIN_TEAMS} onClick={() => change(count - 1)}>
+          −
+        </button>
+        <b className="team-count-num">{count}팀</b>
+        <button type="button" className="btn sm" disabled={count >= MAX_TEAMS} onClick={() => change(count + 1)}>
+          +
+        </button>
+        <small className="muted">
+          {MIN_TEAMS}~{MAX_TEAMS}팀
+        </small>
+      </div>
+      <div className="team-names">
+        {view.teams.map((t) => (
+          <label key={`${t.teamId}-${t.teamName}`} className="team-name-input" style={teamStyle(t.teamId)}>
+            <span className="team-swatch" />
+            <input
+              defaultValue={t.teamName}
+              maxLength={10}
+              aria-label={`${t.teamId}번 팀 이름`}
+              onBlur={(e) => e.target.value.trim() && e.target.value !== t.teamName && send({ type: 'RENAME_TEAM', teamId: t.teamId, name: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+            />
+            <small className="muted">{view.players.filter((p) => p.team === t.teamId).length}명</small>
+          </label>
+        ))}
+      </div>
+      <small className="muted">이름은 입력 후 Enter 또는 다른 곳을 누르면 저장돼요. 참가자 폰의 팀 선택 화면에도 바로 반영돼요.</small>
+    </details>
   );
 }
