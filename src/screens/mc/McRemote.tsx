@@ -63,8 +63,9 @@ export function McRemote({ room, mcKey }: { room: string; mcKey?: string }) {
         // 폰: 한 줄로 쌓임 / 폰 가로·태블릿: 2단 / 노트북: 3단 (CSS 에서 배치)
         <div className={`mc-grid ${connected ? '' : 'dim'}`}>
           <div className="mc-col mc-col-quiz">
-            <SecretSheet view={view} />
+            {/* 문제 출제·진행 버튼을 먼저, 비밀 정답지는 그 아래 */}
             <QuizControl view={view} send={sendCmd} />
+            <SecretSheet view={view} />
           </div>
           <div className="mc-col mc-col-score">
             <ControlPanel view={view} send={sendCmd} compact />
