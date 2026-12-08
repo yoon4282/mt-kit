@@ -547,11 +547,23 @@ function Buzzer({
   /** 오답 패널티로 잠긴 남은 초 (0 이면 잠금 아님) */
   lockSec?: number;
 }) {
+  // MC 가 버저를 잠그면(닫으면) 눌렀던 상태(초록)·기회 끝 표시를 풀고 처음 '대기 중' 모양으로 돌아감
+  // (누른 순서는 전광판·상단 배너에 그대로 남음. 오답 패널티 잠금 카운트다운은 계속 표시)
+  const showPressed = open && pressed;
+  const showOut = open && isOut;
   return (
-    <button type="button" className={`buzzer ${red ? 'red' : ''} ${open && !isOut ? 'open' : ''} ${pressed ? 'pressed' : ''} ${pressed && buzzIdx < 0 ? 'sending' : ''} ${isOut ? 'out' : ''} ${lockSec > 0 ? 'locked' : ''}`} onPointerDown={onPress} disabled={disabled}>
-      {lockSec > 0 ? `🔒 ${lockSec}초 뒤에 다시!` : isOut ? '이번 문제 기회 끝' : pressed ? (buzzIdx >= 0 ? `${buzzIdx + 1}번째로 눌렀어요!` : '전송 중...') : open ? (red ? '버저 누르기!' : '누르기!') : '대기 중'}
+    <button type="button" className={`buzzer ${red ? 'red' : ''} ${open && !isOut ? 'open' : ''} ${showPressed ? 'pressed' : ''} ${showPressed && buzzIdx < 0 ? 'sending' : ''} ${showOut ? 'out' : ''} ${lockSec > 0 ? 'locked' : ''}`} onPointerDown={onPress} disabled={disabled}>
+      {lockSec > 0 ? `🔒 ${lockSec}초 뒤에 다시!` : showOut ? '이번 문제 기회 끝' : showPressed ? (buzzIdx >= 0 ? `${buzzIdx + 1}번째로 눌렀어요!` : '전송 중...') : open ? (red ? '버저 누르기!' : '누르기!') : '대기 중'}
       <small>
-        {lockSec > 0 ? '오답 패널티로 잠시 잠겼어요' : isOut ? '다른 사람의 답을 기다려요' : open ? (pressed ? 'MC의 판정을 기다려요' : '가장 먼저 누르세요') : (waitHint ?? 'MC가 버저를 열면 누를 수 있어요')}
+        {lockSec > 0
+          ? '오답 패널티로 잠시 잠겼어요'
+          : showOut
+            ? '다른 사람의 답을 기다려요'
+            : open
+              ? (showPressed ? 'MC의 판정을 기다려요' : '가장 먼저 누르세요')
+              : buzzIdx >= 0
+                ? `버저가 잠겼어요 · 내 순서 ${buzzIdx + 1}번`
+                : (waitHint ?? 'MC가 버저를 열면 누를 수 있어요')}
       </small>
     </button>
   );
