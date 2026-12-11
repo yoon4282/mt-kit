@@ -1,6 +1,7 @@
 import type { PublicView } from '../../types';
 import type { ZoomArt } from '../../data/quiz';
 import { penaltyText } from '../../game/penalty';
+import { isBuzzerless } from '../../game/reducer';
 import { ZoomFrame } from '../../components/ZoomFrame';
 import { TeamChip, teamStyle } from '../../components/TeamChip';
 import { TimerRing } from '../../components/TimerRing';
@@ -36,7 +37,7 @@ export function Stage({ view, art }: { view: PublicView; art?: ZoomArt }) {
           <h1>{q ? `${round.number}번 문제` : round.categoryName}</h1>
           <p>{q ? '곧 문제가 공개됩니다!' : 'MC가 문제를 고르는 중…'}</p>
           {round.rule && <p className="rule-line">📌 {round.rule}</p>}
-          {view.penalty.on && q?.input === 'buzzer' && <p className="rule-line warn">⚠ {penaltyText(view.penalty)}</p>}
+          {view.penalty.on && q?.input === 'buzzer' && !isBuzzerless(view) && <p className="rule-line warn">⚠ {penaltyText(view.penalty)}</p>}
         </div>
       </div>
     );
@@ -116,7 +117,7 @@ export function Stage({ view, art }: { view: PublicView; art?: ZoomArt }) {
               제출 <b>{answered}</b> / {total}
             </div>
           )}
-          {q.input === 'buzzer' && !q.isBody && <BuzzList view={view} />}
+          {q.input === 'buzzer' && !q.isBody && (isBuzzerless(view) ? <div className="answered shout">📣 아는 팀은<br />큰 소리로 외치세요!</div> : <BuzzList view={view} />)}
         </aside>
       </div>
 

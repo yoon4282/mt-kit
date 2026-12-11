@@ -217,6 +217,9 @@ function applyScore(state: GameState, ev: ScoreEvent, sign: 1 | -1): GameState {
 export const SPEED_MAX_POINTS = 30;
 /** 단계별 힌트(가수 → 제목 초성)를 쓰는 퀴즈: 가사 낭독·1초 음악 */
 const HINT_KINDS = new Set<string | null>(['tts', 'music']);
+/** 팀전 이어말하기: 버저 없이 팀원들이 외치고 MC 가 판정 (화면·리듀서 공용 판정) */
+export const isBuzzerless = (s: { mode: Mode; round: { kind: QuizKind | null } }) => s.round.kind === 'relay' && s.mode === 'team';
+
 /** 가사 낭독: [문제 공개 + 시작] 후 자동 낭독까지 대기 시간 */
 export const TTS_AUTO_DELAY_MS = 1000;
 
@@ -494,8 +497,12 @@ function reduce(state: GameState, action: GameAction): GameState {
     }
 
     // ── 점수 ──
-    case 'SET_MODE':
-      return state.mode === action.mode ? state : { ...state, mode: action.mode };
+    case 'SET_MODE': {
+      if (state.mode === action.mode) return state;
+      const next = { ...state, mode: action.mode };
+      // 이어말하기 도중 팀전으로 바꾸면 버저를 닫고 순서도 비움
+      return isBuzzerless(next) ? { ...next, buzzer: { ...next.buzzer, open: false, order: [] } } : next;
+    }
 
     case 'AWARD': {
       const points = clampPoints(action.points);
@@ -563,6 +570,7 @@ function reduce(state: GameState, action: GameAction): GameState {
 
     // ── 버저 ──
     case 'BUZZER_OPEN':
+      if (isBuzzerless(state)) return state;
       return { ...state, buzzer: { open: true, order: [], out: [], locks: {}, round: state.buzzer.round + 1 } };
 
     case 'BUZZER_LOCK':
@@ -727,8 +735,10 @@ function reduce(state: GameState, action: GameAction): GameState {
           // 가사 낭독 문제는 [문제 공개 + 시작] 1초 뒤 자동 낭독
           tts: isTts && fresh ? { seq: (state.round.tts?.seq ?? 0) + 1, rate: 1, delayMs: TTS_AUTO_DELAY_MS } : state.round.tts,
         },
-        // 버저 문제: 바로 열림. 음악 문제는 노래가 끝나면(CLIP_ENDED) 열림
-        buzzer: isBuzzer
+        // 버저 문제: 바로 열림. 음악 문제는 노래가 끝나면(CLIP_ENDED) 열림. 팀전 이어말하기는 버저 없음
+        buzzer: isBuzzerless(state)
+          ? { ...state.buzzer, open: false, order: [], out: [], locks: {} }
+          : isBuzzer
           ? fresh
             ? { open: !isMusic && !isTts, order: [], out: [], locks: {}, round: state.buzzer.round + 1 }
             : { ...state.buzzer, open: isTts ? state.buzzer.open : true }
