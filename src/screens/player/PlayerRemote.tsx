@@ -416,12 +416,6 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                 </div>
               )}
 
-              {q.input === 'buzzer' && isBuzzerless(view) && view.round.phase !== 'revealed' && (
-                <div className="p-perform">
-                  <b>📣 팀원들과 다 같이 외치세요!</b>
-                  <small>팀전 이어말하기는 버저 없이 진행해요 — 먼저 들린 팀을 MC 가 판정해요</small>
-                </div>
-              )}
               {q.input === 'buzzer' && !q.isBody && !isBuzzerless(view) && (
                 <Buzzer
                   open={view.buzzer.open}
