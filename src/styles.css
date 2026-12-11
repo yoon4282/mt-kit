@@ -363,7 +363,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* MC 진행 컨트롤 */
 .quiz-ctl { display: flex; flex-direction: column; gap: 12px; }
-.kind-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.kind-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .kind-tabs button { border: 1px solid var(--line); background: var(--bg2); border-radius: 10px; padding: 6px 2px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .kind-tabs button span { font-size: 1.3rem; }
 .kind-tabs button small { font-size: .65rem; color: var(--muted); white-space: nowrap; }
@@ -766,3 +766,26 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .p-award span { font-size: 2rem; }
 .p-award b { color: var(--warn); }
 .p-award small { color: var(--muted); }
+
+/* ───────────── 몸으로 말해요 ───────────── */
+.perform-card { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px 20px; border-radius: 24px; background: var(--card); border: 3px solid var(--team, var(--neon)); box-shadow: 0 0 40px color-mix(in srgb, var(--team, var(--neon)) 40%, transparent); text-align: center; }
+.perform-card.done { font-size: 1.6rem; font-weight: 900; border-color: var(--line); box-shadow: none; }
+.perform-emoji { font-size: clamp(3rem, 7vw, 6rem); animation: wiggle 1.2s ease-in-out infinite; }
+@keyframes wiggle { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+.perform-who { font-size: clamp(1.6rem, 3.6vw, 3rem); font-weight: 900; }
+.perform-who b { color: var(--team, var(--neon)); text-shadow: 0 0 16px var(--team, var(--neon)); }
+.perform-rule { color: var(--warn); font-size: clamp(1rem, 1.8vw, 1.4rem); font-weight: 700; }
+.perform-timeup { font-size: 1.8rem; font-weight: 900; color: var(--danger); animation: pop .4s ease-out; }
+@media (prefers-reduced-motion: reduce) { .perform-emoji { animation: none; } }
+.perform-row { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin: 8px 0; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
+.perform-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto; }
+.perform-chips .chip { padding: 5px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--team) 55%, transparent); background: var(--bg2); font-size: .85rem; font-weight: 700; }
+.perform-chips .chip.sel { background: var(--team); color: var(--ink); box-shadow: 0 0 10px var(--team); }
+.perform-chips .chip.offline { opacity: .45; }
+.p-perform { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 12px; margin: 8px 0; border-radius: 16px; background: var(--card); border: 2px solid var(--line); text-align: center; }
+.p-perform b { font-size: 1.2rem; }
+.p-perform small { color: var(--muted); }
+.p-perform.secret { border-color: var(--warn); box-shadow: 0 0 22px rgba(255, 227, 71, .35); }
+.p-perform.secret small { color: var(--warn); font-weight: 700; }
+.p-perform-word { font-size: clamp(2.4rem, 12vw, 4rem) !important; font-weight: 900; color: var(--text); letter-spacing: .02em; word-break: keep-all; line-height: 1.15; }
+.p-perform-me { margin-top: 10px; padding: 10px; border-radius: 12px; background: rgba(255, 227, 71, .14); border: 2px solid var(--warn); color: var(--warn); font-weight: 900; }

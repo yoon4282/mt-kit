@@ -44,6 +44,8 @@ export class HostNet {
   private mcs = new Set<Tracked>();
   private secrets: Record<string, string>;
   private latestPublic: PublicView | null = null;
+  /** 참가자 ID → 그 사람에게만 보낼 제시어 (몸으로 말해요) */
+  private privateWords: Record<string, string> = {};
   private latestMc: McView | null = null;
   private resolve: (clientId: string) => string = (id) => id;
   private heartbeat: number | undefined;
@@ -139,7 +141,10 @@ export class HostNet {
         if (prev && prev.conn !== conn) prev.conn.close();
         this.players.set(meta.clientId, tracked);
         this.send(conn, { type: 'WELCOME', role: 'player' });
-        if (this.latestPublic) this.send(conn, { type: 'STATE', view: this.latestPublic, you: this.resolve(meta.clientId) });
+        if (this.latestPublic) {
+          const you = this.resolve(meta.clientId);
+          this.send(conn, { type: 'STATE', view: this.latestPublic, you, word: this.privateWords[you] });
+        }
         this.cb.onPresence(meta.clientId, true);
       }
       this.emitCounts();
@@ -237,11 +242,15 @@ export class HostNet {
    * 상태가 바뀔 때마다 호출: 참가자에겐 공개 정보, MC 에겐 비밀 정보 포함.
    * resolve: 기기 ID → 참가자 ID (재입장으로 이어받은 경우 각 폰에 자기 참가자 ID 를 알려줌)
    */
-  broadcast(pub: PublicView, mc: McView, resolve: (clientId: string) => string = (id) => id) {
+  broadcast(pub: PublicView, mc: McView, resolve: (clientId: string) => string = (id) => id, privateWords: Record<string, string> = {}) {
     this.latestPublic = pub;
+    this.privateWords = privateWords;
     this.latestMc = mc;
     this.resolve = resolve;
-    for (const [clientId, t] of this.players) this.send(t.conn, { type: 'STATE', view: pub, you: resolve(clientId) });
+    for (const [clientId, t] of this.players) {
+      const you = resolve(clientId);
+      this.send(t.conn, { type: 'STATE', view: pub, you, word: privateWords[you] });
+    }
     for (const t of this.mcs) this.send(t.conn, { type: 'MC_STATE', view: mc });
   }
 

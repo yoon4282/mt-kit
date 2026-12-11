@@ -55,6 +55,8 @@ export type McAction =
   // 가사 TTS 힌트 단계 (줌인처럼 단계가 올라갈수록 권장 배점이 내려감)
   | { type: 'TTS_HINT_SET'; level: 1 | 2 | 3 }
   | { type: 'TTS_HINT_MORE' }
+  // 몸으로 말해요: 설명할 참가자 지정 (null = MC 폰으로 진행)
+  | { type: 'SET_PERFORMER'; playerId: string | null }
   // 타이머
   | { type: 'TIMER_SET'; sec: number }
   | { type: 'TIMER_RESUME' }
@@ -84,7 +86,7 @@ const MC_ACTION_TYPES = new Set<McAction['type']>([
   'SET_TEAM_COUNT', 'CHEER_BONUS',
   'BUZZER_OPEN', 'BUZZER_LOCK', 'BUZZER_RESET', 'BUZZ_WRONG', 'SET_PENALTY',
   'PICK_CATEGORY', 'LOAD_QUESTION', 'NEXT_QUESTION', 'RANDOM_QUESTION', 'PREV_QUESTION', 'START', 'CLOSE', 'REVEAL', 'END_ROUND',
-  'SET_SHUFFLE', 'PLAY_CLIP', 'ZOOM_SET', 'ZOOM_WIDEN', 'TTS_PLAY', 'TTS_HINT_SET', 'TTS_HINT_MORE', 'TIMER_SET', 'TIMER_RESUME', 'TIMER_PAUSE', 'TIMER_RESET',
+  'SET_SHUFFLE', 'PLAY_CLIP', 'ZOOM_SET', 'ZOOM_WIDEN', 'TTS_PLAY', 'TTS_HINT_SET', 'TTS_HINT_MORE', 'SET_PERFORMER', 'TIMER_SET', 'TIMER_RESUME', 'TIMER_PAUSE', 'TIMER_RESET',
 ]);
 
 /** 네트워크로 받은 MC 명령 검증 (참가자용 액션이 섞여 들어오지 않도록) */
@@ -115,7 +117,7 @@ export function createInitialState(): GameState {
       kind: null, categoryId: null, questionId: null, phase: 'ready',
       asked: [], used: [], shuffle: false, answers: {}, clip: { seq: 0, sec: null },
       zoom: 1, tts: { seq: 0, rate: 1 }, ttsHint: 1,
-      startedAt: null, scored: [],
+      startedAt: null, scored: [], performer: null,
     },
     timer: makeTimer(DEFAULT_SEC),
     podium: false,
@@ -312,7 +314,8 @@ function loadQuestion(state: GameState, questionId: string, pushHistory: boolean
       ttsHint: 1, // 가사 낭독·음악: 항상 힌트 없이 시작
     },
     buzzer: { ...state.buzzer, open: false, order: [], out: [], locks: {} },
-    timer: makeTimer(ref.type.defaultSec),
+    // 몸으로 말해요는 MC 가 바꾼 제한 시간을 다음 제시어에도 유지
+    timer: makeTimer(ref.type.kind === 'body' && sameCategory ? state.timer.durationMs / 1000 : ref.type.defaultSec),
   };
 }
 
@@ -512,6 +515,9 @@ function reduce(state: GameState, action: GameAction): GameState {
       if (state.mode === 'individual') {
         ev.credit = Object.fromEntries(targetIds.map((id) => [id, points]));
         if (first && targetIds.includes(first) && points > 0) ev.buzzWin = first;
+      } else if (state.round.kind === 'body' && state.round.performer && state.players[state.round.performer] && targetIds.includes(String(state.players[state.round.performer].team))) {
+        // 몸으로 말해요 팀전: 설명한 사람이 팀 점수에 기여한 것으로 기록
+        ev.credit = { [state.round.performer]: points };
       } else if (firstP && targetIds.includes(String(firstP.team))) {
         ev.credit = { [firstP.id]: points };
         if (points > 0) ev.buzzWin = firstP.id;
@@ -701,6 +707,15 @@ function reduce(state: GameState, action: GameAction): GameState {
       // 가사 낭독 문제는 낭독이 끝나면 버저가 열림 (TTS_ENDED)
       const isTts = !!(ref.question.input === 'buzzer' && ref.question.lyrics);
       const fresh = state.round.phase === 'ready';
+      // 몸으로 말해요: 버저 없이 팀원이 외치고, 제한 시간 타이머가 돎
+      if (ref.question.input === 'buzzer' && ref.question.perform) {
+        return {
+          ...state,
+          round: { ...state.round, phase: 'live', startedAt: fresh || !state.round.startedAt ? Date.now() : state.round.startedAt },
+          buzzer: { ...state.buzzer, open: false },
+          timer: resumeTimer(state.timer.running || remainingMs(state.timer) > 0 ? state.timer : makeTimer(state.timer.durationMs / 1000)),
+        };
+      }
       return {
         ...state,
         round: {
@@ -791,6 +806,11 @@ function reduce(state: GameState, action: GameAction): GameState {
         // 1초 음악처럼 낭독이 끝날 때까지 버저를 닫아 둠 (이미 누른 순서는 유지) → TTS_ENDED 에서 열림
         buzzer: { ...base.buzzer, open: false },
       };
+    }
+
+    case 'SET_PERFORMER': {
+      const id = action.playerId && state.players[action.playerId] ? action.playerId : null;
+      return state.round.performer === id ? state : { ...state, round: { ...state.round, performer: id } };
     }
 
     case 'TTS_ENDED': {

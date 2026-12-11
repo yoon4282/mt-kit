@@ -53,7 +53,8 @@ export function Stage({ view, art }: { view: PublicView; art?: ZoomArt }) {
       {header}
       <div className="q-body">
         <div className="q-main">
-          {q.input === 'buzzer' && !q.isMusic && (
+          {q.isBody && <PerformCard view={view} />}
+          {q.input === 'buzzer' && !q.isMusic && !q.isBody && (
             <div className={`q-prompt ${round.kind === 'chosung' ? 'chosung' : round.kind === 'emoji' ? 'emoji' : ''}`}>
               {round.kind === 'chosung'
                 ? [...(q.prompt ?? '')].map((ch, i) => (ch === ' ' ? <span key={i} className="gap" /> : <span key={i} className="tile">{ch}</span>))
@@ -108,14 +109,14 @@ export function Stage({ view, art }: { view: PublicView; art?: ZoomArt }) {
         </div>
 
         <aside className="q-side">
-          {q.input !== 'buzzer' && <TimerRing timer={view.timer} size={150} showPaused={round.phase === 'live'} />}
+          {(q.input !== 'buzzer' || q.isBody) && <TimerRing timer={view.timer} size={150} showPaused={round.phase === 'live'} />}
           {round.phase === 'closed' && <div className="closed-badge">⏰ 마감!</div>}
           {q.input !== 'buzzer' && !revealed && (
             <div className="answered">
               제출 <b>{answered}</b> / {total}
             </div>
           )}
-          {q.input === 'buzzer' && <BuzzList view={view} />}
+          {q.input === 'buzzer' && !q.isBody && <BuzzList view={view} />}
         </aside>
       </div>
 
@@ -163,6 +164,27 @@ function SpeedBoard({ view }: { view: PublicView }) {
         ))}
       </ol>
       {rows.length > 8 && <div className="muted small">외 {rows.length - 8}명</div>}
+    </div>
+  );
+}
+
+/** 몸으로 말해요: 제시어는 숨기고 누가 설명 중인지만 크게 */
+function PerformCard({ view }: { view: PublicView }) {
+  const p = view.players.find((x) => x.id === view.round.performer);
+  const team = p ? view.teams.find((t) => t.teamId === p.team) : undefined;
+  if (view.round.phase === 'revealed') return <div className="perform-card done">🙊 몸으로 말해요</div>;
+  return (
+    <div className="perform-card" style={p ? teamStyle(p.team) : undefined}>
+      <div className="perform-emoji">🙊💃</div>
+      {p ? (
+        <div className="perform-who">
+          <b>{p.name}</b>님{view.mode === 'team' && team ? <> ({team.teamName})</> : null}이 설명 중!
+        </div>
+      ) : (
+        <div className="perform-who">설명하는 사람이 몸으로 설명 중!</div>
+      )}
+      <div className="perform-rule">🤐 말·소리·입모양 금지 · 정답을 아는 사람은 큰 소리로 외치세요!</div>
+      {view.round.phase === 'closed' && <div className="perform-timeup">⏰ 시간 종료!</div>}
     </div>
   );
 }

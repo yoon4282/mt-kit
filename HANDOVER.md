@@ -57,7 +57,7 @@ src/
 CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·링크)
 ```
 
-## 4. 퀴즈 종류 (8종)
+## 4. 퀴즈 종류 (10종 · 810문제)
 
 | 종류 | kind | 입력 | 내용 |
 |---|---|---|---|
@@ -66,6 +66,8 @@ CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·
 | 4지선다 | `choice` | 1~4 | 4 × 20, 정답 공개 시 스피드 자동 채점 |
 | 이모지 | `emoji` | 버저 | 4 × 20 |
 | 스피드 버저 | `speed` | 버저 | 4 × 20 |
+| 이어말하기 | `relay` | 버저 | 4 × 20 (`relay(앞, 뒤)` 도우미, 힌트 자동) |
+| 몸으로 말해요 | `body` | 설명자 폰 + 타이머 | 4 × 20 (`bodyQ(제시어, 연기 팁)`) |
 | 1초 음악 | `music` | 버저 | K-POP 100곡, 유튜브 숨김 재생(구간 1/3/5초), 3단계 힌트 |
 | **줌인** | `zoom` | 버저 | **5개 주제 × 20 = 100문제** (브랜드 로고·음식·동물·생활 사물·연예인 얼굴) |
 | **가사 낭독** | `tts` | 버저 | K-POP 50곡 (카테고리 1개) |
@@ -98,6 +100,10 @@ CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·
 - `src/net/ice.ts` 의 `PEER_CONFIG`(STUN + Metered TURN `standard.relay.metered.ca`)를 호스트·클라이언트 `new Peer(...)` 에 넘김. **`global.relay.metered.ca` 는 이 계정에서 allocate 오류**라 `standard` 호스트를 씀(헤드리스 크롬 RTCPeerConnection relay 테스트로 확인, 틀린 비밀번호는 거부됨).
 - TURN 아이디·비밀번호는 코드에 직접 들어 있어 공개 저장소에 노출됩니다(사용자 결정). 무료 한도 소진·악용이 걱정되면 Metered 에서 키 재발급 후 `ice.ts` 수정.
 - 점검: `?relay=1`(폰은 `&relay=1`)로 열면 `iceTransportPolicy: 'relay'` 로 TURN 경유만 허용 — 강제 relay 로 전체 흐름 20개 시나리오 통과 확인.
+
+### 몸으로 말해요 (제시어 비공개 전송)
+- 문제는 `perform: true` 인 버저 문제(`prompt` 는 공용 문구, 제시어는 `answer` 에만). `RoundState.performer`(MC `SET_PERFORMER`), `START` 에서 버저를 열지 않고 타이머를 돌림, 같은 카테고리 안에서는 MC 가 바꾼 제한 시간 유지.
+- 제시어는 PublicView 에 넣지 않고 `Board` 가 `HostNet.broadcast(..., privateWords)` 로 **설명자 폰의 STATE 메시지에만** `word` 로 실어 보냄 (live·closed 단계만). 팀전 점수는 설명자에게 기여(credit) 기록.
 
 ### 팀 수 · 응원 · 특별상 · 다크 테마
 - 팀: `TEAM_IDS` 는 1~8, `GameState.teams` 에는 항상 8팀이 있고 `teamCount`(2~8, 기본 4)개만 사용. `toPublicView` 가 앞의 `teamCount` 팀만 내보내므로 화면은 `view.teams` 만 쓰면 됨. `SET_TEAM_COUNT`(줄이면 참가자 자동 이동·없어지는 팀 점수 0), `PLAYER_JOIN` 은 쓰지 않는 팀이면 인원이 적은 팀으로 배정. 예전 저장 상태는 `normalizeState` 로 보정(`Board.restoreSession`).

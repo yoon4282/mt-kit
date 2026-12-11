@@ -1,6 +1,6 @@
 // ───────────── 퀴즈 데이터 타입 & 작성 도우미 ─────────────
 
-export type QuizKind = 'chosung' | 'ox' | 'choice' | 'emoji' | 'speed' | 'music' | 'zoom' | 'tts';
+export type QuizKind = 'chosung' | 'ox' | 'choice' | 'emoji' | 'speed' | 'relay' | 'body' | 'music' | 'zoom' | 'tts';
 export type InputKind = 'buzzer' | 'ox' | 'choice';
 
 export interface Media {
@@ -49,6 +49,8 @@ export interface BuzzerQ extends QBase {
   lyrics?: string;
   artist?: string;
   year?: number;
+  /** 몸으로 말해요 전용: 정답(제시어)은 설명하는 사람 폰과 MC 정답지에만 보이고, 타이머가 돌아감 */
+  perform?: boolean;
 }
 export interface OxQ extends QBase {
   input: 'ox';
@@ -89,6 +91,8 @@ export const QUIZ_RULES: Record<QuizKind, string> = {
   music: '노래가 끝나면 버저가 열려요 — 제목을 가장 먼저 맞히세요! (힌트가 늘수록 점수 ↓)',
   zoom: '확대된 사진 조각을 보고 버저! 범위가 넓어질수록 점수가 내려가요 (+30 → +20 → +10)',
   tts: '기계음 가사 낭독이 끝나면 버저가 열려요 — 노래를 맞히세요! (힌트가 늘수록 점수 ↓)',
+  relay: '앞부분을 보고 뒷부분을 가장 먼저 버저 누르고 외치세요! 오답이면 다음 순서에게 기회가 넘어가요',
+  body: '설명하는 사람 폰에만 제시어가 떠요 — 말·소리 없이 몸으로만 설명하고, 팀원은 큰 소리로 정답을 외치세요!',
 };
 
 /** 정답 텍스트 (보기 번호 → 보기 내용) */
@@ -140,6 +144,26 @@ export const buzz = (prompt: string, answer: string, explanation?: string, accep
   explanation,
   accept,
   hint,
+});
+
+/** 이어말하기: 앞부분 → 뒷부분. 힌트 생략 시 '첫 글자·초성' 자동 (tip 은 MC 드립) */
+export const relay = (front: string, back: string, accept?: string[], tip?: string, explanation?: string): Draft<BuzzerQ> => ({
+  input: 'buzzer',
+  prompt: `${front} → ???`,
+  answer: back,
+  explanation: explanation ?? `${front} ${back}`,
+  accept,
+  hint: `막히면: 첫 글자 '${[...back][0]}' · 초성 ${toChosung(back)}${tip ? ` · ${tip}` : ''}`,
+});
+
+/** 몸으로 말해요: 제시어 (prompt 는 공용 문구 — 제시어는 answer 에만 넣어 전광판·참가자에게 새지 않게) */
+export const bodyQ = (word: string, tip?: string, accept?: string[]): Draft<BuzzerQ> => ({
+  input: 'buzzer',
+  prompt: '🙊 몸으로 말해요',
+  answer: word,
+  perform: true,
+  accept,
+  hint: `${tip ? `${tip} · ` : ''}막히면: ${[...word.replace(/\s/g, '')].length}글자 · 초성 ${toChosung(word)}`,
 });
 
 /** hint: MC 비밀 정답지에만 보이는 한 줄 코멘트 */

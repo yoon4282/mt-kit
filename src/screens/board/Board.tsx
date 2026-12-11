@@ -161,9 +161,17 @@ export function Board() {
   // 상태가 바뀔 때마다 폰들에게 스냅샷 전송
   const publicView = useMemo(() => toPublicView(state, roomId), [state, roomId]);
   const mcView = useMemo(() => toMcView(state, roomId), [state, roomId]);
+  // 몸으로 말해요: 문제가 진행 중일 때 설명하는 사람 폰에만 제시어를 따로 실어 보냄
+  const performerWord = useMemo(() => {
+    const q = findQuestion(state.round.questionId)?.question;
+    const pid = state.round.performer;
+    if (!q || q.input !== 'buzzer' || !q.perform || !pid || !state.players[pid]) return {};
+    if (state.round.phase !== 'live' && state.round.phase !== 'closed') return {};
+    return { [pid]: q.answer } as Record<string, string>;
+  }, [state.round.questionId, state.round.performer, state.round.phase, state.players]);
   useEffect(() => {
-    netRef.current?.broadcast(publicView, mcView, (clientId) => resolvePlayerId(stateRef.current, clientId));
-  }, [publicView, mcView]);
+    netRef.current?.broadcast(publicView, mcView, (clientId) => resolvePlayerId(stateRef.current, clientId), performerWord);
+  }, [publicView, mcView, performerWord]);
 
   // 타이머 종료 (호스트 시계 기준으로 한 곳에서만 판정)
   useEffect(() => {
