@@ -45,6 +45,7 @@ function roundView(state: GameState): RoundView {
     tts: round.tts ?? { seq: 0, rate: 1 },
     ttsHint: round.ttsHint ?? 1,
     // 문제 공개 전(ready)에는 힌트도 비공개. 정답 공개 후에는 전부 보여 줌
+    performer: round.performer && state.players[round.performer] ? round.performer : null,
     hints:
       q && q.input === 'buzzer' && (q.lyrics || q.media) && round.phase !== 'ready'
         ? ttsHints(q).slice(0, round.phase === 'revealed' ? 2 : (round.ttsHint ?? 1) - 1)
@@ -59,6 +60,7 @@ function roundView(state: GameState): RoundView {
           isMusic: q.input === 'buzzer' && !!q.media,
           isZoom: q.input === 'buzzer' && !!q.art,
           isTts: q.input === 'buzzer' && !!q.lyrics,
+          isBody: q.input === 'buzzer' && !!q.perform,
         }
       : null,
     answeredIds: Object.keys(round.answers),

@@ -46,8 +46,11 @@ export type HostMsg =
   | { type: 'JOIN_RESULT'; ok: boolean; code?: JoinFailCode; reason?: string }
   /** MC 가 추방함 */
   | { type: 'KICKED' }
-  /** you: 이 폰이 조종하는 참가자 ID (재입장으로 다른 참가자를 이어받았을 수 있음) */
-  | { type: 'STATE'; view: PublicView; you?: string }
+  /**
+   * you: 이 폰이 조종하는 참가자 ID (재입장으로 다른 참가자를 이어받았을 수 있음)
+   * word: 몸으로 말해요 제시어 — 설명하는 참가자의 폰에만 담아 보냄 (PublicView 에는 없음)
+   */
+  | { type: 'STATE'; view: PublicView; you?: string; word?: string }
   | { type: 'MC_STATE'; view: McView }
   | { type: 'PONG' };
 

@@ -60,6 +60,14 @@ export function ControlPanel({ view, send, compact }: Props) {
     return view.mode === 'individual' ? p.id : String(p.team);
   }, [firstBuzzer, view.players, view.mode]);
 
+  // 몸으로 말해요: 설명자(개인전) 또는 설명자 팀(팀전) 빠른 선택
+  const performerTarget = useMemo(() => {
+    if (view.round.kind !== 'body') return null;
+    const p = view.players.find((x) => x.id === view.round.performer);
+    if (!p) return null;
+    return view.mode === 'individual' ? p.id : String(p.team);
+  }, [view.round.kind, view.round.performer, view.players, view.mode]);
+
   // O/X·4지선다: 정답자(개인전) 또는 정답자가 있는 팀(팀전)
   const correctTargets = useMemo(() => {
     // 4지선다는 정답 공개 때 스피드 순으로 자동 채점되므로 중복 부여 방지
@@ -227,6 +235,11 @@ export function ControlPanel({ view, send, compact }: Props) {
         <h4>
           {view.mode === 'individual' ? '개인 점수 부여' : '팀 점수 부여'}
           <span className="muted"> · 대상 {selected.length}개 선택</span>
+          {performerTarget && (
+            <button type="button" className="link-btn" onClick={() => setSelected([performerTarget])}>
+              {view.mode === 'team' ? '설명자 팀 선택' : '설명자 선택'}
+            </button>
+          )}
           {firstBuzzTarget && (
             <button type="button" className="link-btn" onClick={() => setSelected([firstBuzzTarget])}>
               버저 1등 선택

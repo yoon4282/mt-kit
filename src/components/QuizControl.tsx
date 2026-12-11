@@ -6,6 +6,7 @@ import { TTS_HINT_SCORES, type QuizKind } from '../data/quiz';
 const TTS_HINT_LABEL = ['힌트 없음', '가수 공개', '제목 초성 공개'] as const;
 import type { McView } from '../types';
 import { TimerRing } from './TimerRing';
+import { teamStyle } from './TeamChip';
 import { ZOOM_SCALE } from './ZoomFrame';
 
 const TIMER_PRESETS = [5, 10, 15, 20, 30, 60];
@@ -24,7 +25,8 @@ export function QuizControl({ view, send }: { view: McView; send: (a: McAction) 
   }, [round.kind]);
 
   const browseType = QUIZ_TYPES.find((t) => t.kind === browseKind)!;
-  const isBuzzerKind = QUIZ_TYPES.find((t) => t.kind === round.kind)?.input === 'buzzer';
+  // 몸으로 말해요는 버저 대신 제한 시간으로 진행
+  const isBuzzerKind = QUIZ_TYPES.find((t) => t.kind === round.kind)?.input === 'buzzer' && round.kind !== 'body';
   const cat = findCategory(round.kind, round.categoryId);
   const q = round.question;
   const usedInCat = cat ? cat.questions.filter((x) => view.used.includes(x.id)).length : 0;
@@ -165,6 +167,9 @@ export function QuizControl({ view, send }: { view: McView; send: (a: McAction) 
             </button>
           )}
 
+          {/* 몸으로 말해요: 설명할 사람 지정 (그 사람 폰에만 제시어가 뜸) */}
+          {round.kind === 'body' && <PerformerPicker view={view} send={send} />}
+
           {/* 줌인: 범위 넓히기 */}
           {q?.isZoom && (
             <div className="zoom-row">
@@ -282,6 +287,60 @@ export function QuizControl({ view, send }: { view: McView; send: (a: McAction) 
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+/** 몸으로 말해요: 설명자 고르기 — 참가자를 누르거나 무작위/다음 팀 */
+function PerformerPicker({ view, send }: { view: McView; send: (a: McAction) => void }) {
+  const cur = view.players.find((p) => p.id === view.round.performer);
+  const online = view.players.filter((p) => p.online);
+  const pick = (pool: typeof online) => {
+    const others = pool.filter((p) => p.id !== cur?.id);
+    const list = others.length ? others : pool;
+    if (list.length) send({ type: 'SET_PERFORMER', playerId: list[Math.floor(Math.random() * list.length)].id });
+  };
+  // 팀전: 지금 설명자 다음 팀에서 무작위 (팀이 돌아가며 설명)
+  const nextTeam = () => {
+    const teams = view.teams.map((t) => t.teamId).filter((t) => online.some((p) => p.team === t));
+    if (!teams.length) return;
+    const i = cur ? teams.indexOf(cur.team) : -1;
+    const team = teams[(i + 1) % teams.length];
+    pick(online.filter((p) => p.team === team));
+  };
+  return (
+    <div className="perform-row">
+      <div className="muted small">
+        🙊 설명자: <b>{cur ? cur.name : '없음 — MC 폰의 정답지를 보여 주며 진행'}</b>
+        {cur && ' · 이 사람 폰에만 제시어가 떠요 (문제 공개 후)'}
+      </div>
+      <div className="row">
+        <button type="button" className="btn sm go" disabled={!online.length} onClick={() => pick(online)}>
+          🎲 무작위
+        </button>
+        {view.mode === 'team' && (
+          <button type="button" className="btn sm" disabled={!online.length} onClick={nextTeam}>
+            🔁 다음 팀에서
+          </button>
+        )}
+        <button type="button" className="btn ghost sm" disabled={!cur} onClick={() => send({ type: 'SET_PERFORMER', playerId: null })}>
+          지정 해제
+        </button>
+      </div>
+      <div className="perform-chips">
+        {view.players.map((p) => (
+          <button
+            type="button"
+            key={p.id}
+            className={`chip ${p.id === cur?.id ? 'sel' : ''} ${p.online ? '' : 'offline'}`}
+            style={teamStyle(p.team)}
+            onClick={() => send({ type: 'SET_PERFORMER', playerId: p.id === cur?.id ? null : p.id })}
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
+      <div className="muted small">⏱ 제시어마다 제한 시간이 돌아요 · 맞히면 [정답 공개] → 점수 → [다음 문제] (설명자는 그대로 유지)</div>
     </div>
   );
 }

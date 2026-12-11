@@ -150,6 +150,8 @@ export interface RoundState {
   startedAt: number | null;
   /** 자동 채점을 이미 한 문제 ID (중복 채점 방지) */
   scored: string[];
+  /** 몸으로 말해요: 설명하는 참가자 ID (이 사람 폰에만 제시어 전송, null = MC 폰을 보여 주며 진행) */
+  performer: string | null;
 }
 
 export interface TimerState {
@@ -227,6 +229,8 @@ export interface PublicQuestion {
   isZoom: boolean;
   /** 가사 TTS 퀴즈 (가사는 전송하지 않음) */
   isTts: boolean;
+  /** 몸으로 말해요 (제시어는 설명자 폰에만 따로 전송) */
+  isBody: boolean;
 }
 
 export interface RoundView {
@@ -249,6 +253,8 @@ export interface RoundView {
   ttsHint: 1 | 2 | 3;
   /** 지금까지 공개된 가사 TTS 힌트 문구 (전광판·폰 표시용) */
   hints: string[];
+  /** 몸으로 말해요: 설명하는 참가자 ID */
+  performer: string | null;
   question: PublicQuestion | null;
   /** 제출한 사람 목록 (값은 정답 공개 전까지 비공개) */
   answeredIds: string[];

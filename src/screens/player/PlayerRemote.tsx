@@ -37,6 +37,8 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
   const [you, setYou] = useState<string | null>(null);
   const myId = you ?? identity.clientId;
   const [view, setView] = useState<PublicView | null>(null);
+  /** 몸으로 말해요 제시어 (내가 설명자일 때만 전광판이 보내 줌) */
+  const [word, setWord] = useState<string | null>(null);
   // 저장된 입장 정보(방 코드·닉네임·팀·PIN) — 있으면 입력 폼 없이 자동 복귀
   const [profile, setProfile] = useState<Profile | null>(() => {
     if (bot) {
@@ -73,6 +75,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
         if (saved) requestJoin('auto', saved);
       } else if (m.type === 'STATE') {
         setView(m.view);
+        setWord(m.word ?? null);
         if (m.you) setYou(m.you);
       } else if (m.type === 'JOIN_RESULT') {
         const pend = pending.current;
@@ -385,19 +388,21 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
               </div>
               <b>{view.round.number}번 문제</b>
             </div>
-            {q.input !== 'buzzer' && <TimerRing timer={view.timer} size={56} showPaused={view.round.phase === 'live'} />}
+            {(q.input !== 'buzzer' || q.isBody) && <TimerRing timer={view.timer} size={56} showPaused={view.round.phase === 'live'} />}
           </div>
 
           {view.round.phase === 'ready' ? (
             <div className="p-wait">
               곧 문제가 나와요 👀
+              {q.isBody && view.round.performer === me.id && <div className="p-perform-me">🙊 이번 설명자는 나! 문제가 공개되면 제시어가 떠요</div>}
               {view.round.rule && <div className="p-rule">📌 {view.round.rule}</div>}
               {view.penalty.on && view.round.question?.input === 'buzzer' && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
             </div>
           ) : (
             <>
               {/* 텍스트로 출제되는 문제는 폰에도 표시 — 줌인(사진)·음악·가사 낭독처럼 화면/소리로만 푸는 라운드는 숨김 */}
-              {q.prompt && !q.isMusic && !q.isZoom && !q.isTts && (
+              {q.isBody && <PerformView view={view} me={me} word={word} />}
+              {q.prompt && !q.isMusic && !q.isZoom && !q.isTts && !q.isBody && (
                 <div className={`p-prompt ${view.round.kind === 'chosung' ? 'chosung' : view.round.kind === 'emoji' ? 'emoji' : ''}`}>{q.prompt}</div>
               )}
               {q.input === 'buzzer' && view.penalty.on && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
@@ -410,7 +415,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                 </div>
               )}
 
-              {q.input === 'buzzer' && (
+              {q.input === 'buzzer' && !q.isBody && (
                 <Buzzer
                   open={view.buzzer.open}
                   pressed={pressed}
@@ -881,6 +886,29 @@ function MyAwards({ view, me }: { view: PublicView; me: Player }) {
           <small>{a.value}</small>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** 몸으로 말해요: 설명자는 제시어를 크게, 나머지는 누가 설명 중인지 */
+function PerformView({ view, me, word }: { view: PublicView; me: Player; word: string | null }) {
+  const performer = view.players.find((p) => p.id === view.round.performer);
+  const mine = performer?.id === me.id;
+  if (view.round.phase === 'revealed') return null;
+  if (mine) {
+    return (
+      <div className="p-perform secret">
+        <small>🤫 내 제시어 — 다른 사람에게 보여 주지 마세요</small>
+        <b className="p-perform-word">{word ?? '…'}</b>
+        <small>말·소리·입모양 금지! 몸으로만 설명하세요</small>
+      </div>
+    );
+  }
+  const sameTeam = performer && performer.team === me.team;
+  return (
+    <div className="p-perform">
+      <b>🙊 {performer ? `${performer.name}님이` : '설명자가'} 몸으로 설명 중!</b>
+      <small>{view.mode === 'team' && performer ? (sameTeam ? '우리 팀이에요 — 정답을 큰 소리로 외치세요! 📣' : '다른 팀 차례예요 — 조용히 구경해요 🤫') : '정답을 알겠으면 큰 소리로 외치세요! 📣'}</small>
     </div>
   );
 }

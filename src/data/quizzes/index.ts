@@ -4,11 +4,13 @@ import { oxQuiz } from './ox';
 import { choiceQuiz } from './choice';
 import { emojiQuiz } from './emoji';
 import { speedQuiz } from './speed';
+import { relayQuiz } from './relay';
+import { bodyQuiz } from './body';
 import { musicQuiz } from './music';
 import { zoomQuiz } from './zoom';
 import { ttsQuiz } from './tts';
 
-export const QUIZ_TYPES: QuizType[] = [chosungQuiz, oxQuiz, choiceQuiz, emojiQuiz, speedQuiz, musicQuiz, zoomQuiz, ttsQuiz];
+export const QUIZ_TYPES: QuizType[] = [chosungQuiz, oxQuiz, choiceQuiz, emojiQuiz, speedQuiz, relayQuiz, bodyQuiz, musicQuiz, zoomQuiz, ttsQuiz];
 
 export interface QuestionRef {
   type: QuizType;
@@ -50,7 +52,8 @@ export function validateQuizzes(): string[] {
         // 같은 문제가 두 번 들어갔는지 (음악·맞춤법처럼 문구가 같은 유형은 정답/보기로 비교)
         if (type.kind === 'zoom' && !(q.input === 'buzzer' && q.art)) problems.push(`${q.id}: 줌인 그림 없음`);
         if (type.kind === 'tts' && !(q.input === 'buzzer' && q.lyrics?.trim())) problems.push(`${q.id}: 가사 없음`);
-        const key = type.kind === 'music' || type.kind === 'zoom' || type.kind === 'tts' ? String(q.answer) : q.input === 'choice' ? q.prompt + q.choices.join('|') : q.prompt;
+        if (type.kind === 'body' && !(q.input === 'buzzer' && q.perform)) problems.push(`${q.id}: 몸으로 말해요 표시 없음`);
+        const key = type.kind === 'music' || type.kind === 'zoom' || type.kind === 'tts' || type.kind === 'body' ? String(q.answer) : q.input === 'choice' ? q.prompt + q.choices.join('|') : q.prompt;
         if (answers.has(key)) problems.push(`${q.id}: 같은 카테고리에 중복 (${key})`);
         answers.add(key);
       }
