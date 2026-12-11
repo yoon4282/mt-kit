@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { McAction } from '../game/reducer';
+import { isBuzzerless, type McAction } from '../game/reducer';
 import { correctPlayerIds, describeAward } from '../game/selectors';
 import { TTS_HINT_SCORES } from '../data/quiz';
 import { MAX_TEAMS, MIN_TEAMS, type McView, type Mode } from '../types';
@@ -144,8 +144,9 @@ export function ControlPanel({ view, send, compact }: Props) {
         <h4>
           버저 <span className={`dot ${view.buzzer.open ? 'live' : ''}`} /> {view.buzzer.open ? '열림' : '닫힘'}
         </h4>
+        {isBuzzerless(view) && <p className="buzzerless-note">👥 팀전 이어말하기는 버저 없이 진행해요 — 먼저 외친 팀을 골라 점수를 주세요</p>}
         <div className="row">
-          <button type="button" className="btn go" onClick={() => send({ type: 'BUZZER_OPEN' })}>
+          <button type="button" className="btn go" disabled={isBuzzerless(view)} onClick={() => send({ type: 'BUZZER_OPEN' })}>
             {view.buzzer.open ? '다시 열기' : '버저 열기'}
           </button>
           <button type="button" className="btn" onClick={() => send({ type: 'BUZZER_LOCK' })} disabled={!view.buzzer.open}>

@@ -5,6 +5,7 @@ import { clearSession, loadSession, saveSession, touchSession } from '../../lib/
 import { useWakeLock } from '../../lib/useWakeLock';
 import { useScoreToast } from './useScoreToast';
 import { penaltyText } from '../../game/penalty';
+import { isBuzzerless } from '../../game/reducer';
 import { uid } from '../../lib/ids';
 import { rankPlayers, rankTeams } from '../../game/selectors';
 import { TEAM_COLORS, TEAM_IDS, type Player, type PublicView, type TeamId } from '../../types';
@@ -396,7 +397,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
               곧 문제가 나와요 👀
               {q.isBody && view.round.performer === me.id && <div className="p-perform-me">🙊 이번 설명자는 나! 문제가 공개되면 제시어가 떠요</div>}
               {view.round.rule && <div className="p-rule">📌 {view.round.rule}</div>}
-              {view.penalty.on && view.round.question?.input === 'buzzer' && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
+              {view.penalty.on && view.round.question?.input === 'buzzer' && !isBuzzerless(view) && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
             </div>
           ) : (
             <>
@@ -405,7 +406,7 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
               {q.prompt && !q.isMusic && !q.isZoom && !q.isTts && !q.isBody && (
                 <div className={`p-prompt ${view.round.kind === 'chosung' ? 'chosung' : view.round.kind === 'emoji' ? 'emoji' : ''}`}>{q.prompt}</div>
               )}
-              {q.input === 'buzzer' && view.penalty.on && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
+              {q.input === 'buzzer' && view.penalty.on && !isBuzzerless(view) && <div className="p-rule warn">⚠ {penaltyText(view.penalty)}</div>}
               {/* 가사 낭독·음악: MC 가 공개한 단계별 힌트 */}
               {view.round.hints.length > 0 && (
                 <div className="p-hints">
@@ -415,7 +416,13 @@ export function PlayerRemote({ room, bot = false }: { room: string; bot?: boolea
                 </div>
               )}
 
-              {q.input === 'buzzer' && !q.isBody && (
+              {q.input === 'buzzer' && isBuzzerless(view) && view.round.phase !== 'revealed' && (
+                <div className="p-perform">
+                  <b>📣 팀원들과 다 같이 외치세요!</b>
+                  <small>팀전 이어말하기는 버저 없이 진행해요 — 먼저 들린 팀을 MC 가 판정해요</small>
+                </div>
+              )}
+              {q.input === 'buzzer' && !q.isBody && !isBuzzerless(view) && (
                 <Buzzer
                   open={view.buzzer.open}
                   pressed={pressed}

@@ -1,7 +1,7 @@
 import { QUIZ_RULES, answerText, ttsHints } from '../data/quiz';
 import { findCategory, findQuestion, findType } from '../data/quizzes';
 import type { GameState, McView, Player, PlayerStats, PublicView, RoundView, SpecialAward, Team } from '../types';
-import { activeTeamIds, computeSpeedResult, remainingMs } from './reducer';
+import { activeTeamIds, computeSpeedResult, isBuzzerless, remainingMs } from './reducer';
 import { penaltyFor } from './penalty';
 
 /** 버저가 잠긴 참가자별 남은 시간(ms) — 이미 풀린 잠금은 제외 */
@@ -40,7 +40,7 @@ function roundView(state: GameState): RoundView {
     number: pos >= 0 ? pos + 1 : 0,
     total: cat?.questions.length ?? 0,
     phase: round.phase,
-    rule: round.kind ? QUIZ_RULES[round.kind] : '',
+    rule: isBuzzerless(state) ? '👥 팀전 이어말하기는 버저 없이! 뒷부분을 아는 팀은 다 같이 큰 소리로 외치세요 — MC 가 먼저 들린 팀을 판정해요' : round.kind ? QUIZ_RULES[round.kind] : '',
     zoom: round.zoom ?? 1,
     tts: round.tts ?? { seq: 0, rate: 1 },
     ttsHint: round.ttsHint ?? 1,
