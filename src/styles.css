@@ -793,3 +793,6 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* 팀전 이어말하기 (버저 없음) */
 .buzzerless-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(46, 230, 255, .1); border: 1px solid rgba(46, 230, 255, .5); color: var(--neon); font-weight: 700; font-size: .9rem; }
 .answered.shout { color: var(--warn); font-weight: 900; font-size: 1.4rem; line-height: 1.3; text-align: center; }
+
+/* 응원 타임 꺼짐 */
+.cheer-btn.off, .cheer-btn:disabled { background: #1c1c30; color: var(--muted); box-shadow: none; opacity: 1; }

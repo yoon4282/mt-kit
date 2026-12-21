@@ -818,7 +818,9 @@ function CheerPanel({ view, me, send }: { view: PublicView; me: Player; send: (m
   }, [lastSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = Math.min(server >= 100 ? 100 : 99, server + (local * 100) / estimateGoal(Math.max(1, online)));
+  const enabled = view.cheer.enabled;
   const tap = () => {
+    if (!enabled) return;
     pending.current += 1;
     setLocal((n) => n + 1);
     setTapKey((k) => k + 1);
@@ -844,10 +846,10 @@ function CheerPanel({ view, me, send }: { view: PublicView; me: Player; send: (m
         <span style={{ width: `${shown}%` }} />
         <em>{Math.floor(shown)}%</em>
       </div>
-      <button type="button" className="cheer-btn" onPointerDown={tap}>
-        {tapKey > 0 && <span key={tapKey} className="cheer-pop" aria-hidden>+1</span>}
-        {celebrate ? '🎉 게이지 MAX! 🎉' : '📣 팀 응원하기!'}
-        <small>{celebrate ? 'MC 에게 보너스 알림이 갔어요' : '연타해서 100% 를 채우세요'}</small>
+      <button type="button" className={`cheer-btn ${enabled ? '' : 'off'}`} onPointerDown={tap} disabled={!enabled}>
+        {tapKey > 0 && enabled && <span key={tapKey} className="cheer-pop" aria-hidden>+1</span>}
+        {celebrate ? '🎉 게이지 MAX! 🎉' : enabled ? '📣 팀 응원하기!' : '🔒 응원 대기 중'}
+        <small>{celebrate ? 'MC 에게 보너스 알림이 갔어요' : enabled ? '연타해서 100% 를 채우세요' : 'MC 가 응원 타임을 열면 누를 수 있어요'}</small>
       </button>
       {view.teams.length > 1 && (
         <div className="cheer-rivals">

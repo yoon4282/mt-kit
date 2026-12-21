@@ -111,8 +111,8 @@ export function BoardTools({ state, dispatch, dispatchMany, baseUrl, setBaseUrl,
           <button
             type="button"
             className="btn"
-            disabled={!bots.length || !!state.round.kind || state.podium}
-            title="대기 화면에서만 응원할 수 있어요"
+            disabled={!bots.length || !!state.round.kind || state.podium || !state.cheer.enabled}
+            title="응원 타임을 켠 대기 화면에서만 응원할 수 있어요"
             onClick={() => dispatch({ type: 'CHEER', taps: Object.fromEntries(bots.map((b) => [b.id, 4 + Math.floor(Math.random() * 8)])) })}
           >
             📣 봇 응원 연타

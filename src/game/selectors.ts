@@ -87,6 +87,7 @@ export function toPublicView(state: GameState, roomId: string): PublicView {
       gauge: state.cheer?.gauge ?? {},
       bursts: state.cheer?.bursts ?? {},
       last: state.cheer?.last ?? null,
+      enabled: !!state.cheer?.enabled,
     },
     awards: state.podium ? computeAwards(state) : null,
   };

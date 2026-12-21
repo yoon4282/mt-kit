@@ -139,6 +139,16 @@ export function ControlPanel({ view, send, compact }: Props) {
         <small className="muted">잠그면 이미 입장한 참가자는 폰에서 팀을 바꿀 수 없어요 (새로 입장하는 사람은 가능)</small>
       </section>
 
+      {/* 응원 타임: MC 가 허용했을 때만 참가자 폰의 [팀 응원하기] 버튼이 동작 */}
+      <section className="ctl-section lock-section">
+        <label className="switch">
+          <input type="checkbox" checked={view.cheer.enabled} onChange={(e) => send({ type: 'SET_CHEER', on: e.target.checked })} />
+          <span className="slider" />
+          <b>{view.cheer.enabled ? '📣 응원 타임 진행 중' : '🔇 응원 타임 꺼짐'}</b>
+        </label>
+        <small className="muted">켜면 대기 화면에서 참가자들이 [팀 응원하기]를 누를 수 있어요 (퀴즈 진행 중·순위 발표 중엔 자동으로 막힘)</small>
+      </section>
+
       {/* ② 버저 */}
       <section className="ctl-section">
         <h4>

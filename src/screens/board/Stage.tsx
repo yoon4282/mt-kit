@@ -250,7 +250,7 @@ function FreeStage({ view }: { view: PublicView }) {
             );
           })}
         </div>
-        <p className="cheer-tip">📱 폰에서 <b>팀 응원하기</b>를 연타해 게이지를 100% 채우면 보너스 찬스!</p>
+        {view.cheer.enabled && <p className="cheer-tip">📣 응원 타임! 폰에서 <b>팀 응원하기</b>를 연타해 게이지를 100% 채우면 보너스 찬스!</p>}
       </div>
     );
   }

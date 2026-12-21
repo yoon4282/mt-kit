@@ -27,6 +27,8 @@ export type McAction =
   | { type: 'SET_TEAM_COUNT'; count: number }
   /** 응원 게이지를 채운 팀에게 보너스 (points 0 = 보너스 없이 알림만 닫기) */
   | { type: 'CHEER_BONUS'; teamId: TeamId; points: number }
+  /** 응원 타임 허용/종료 (허용했을 때만 참가자 응원 버튼이 동작) */
+  | { type: 'SET_CHEER'; on: boolean }
   // 버저
   | { type: 'BUZZER_OPEN' }
   | { type: 'BUZZER_LOCK' }
@@ -83,7 +85,7 @@ export type GameAction = McAction | SystemAction;
 
 const MC_ACTION_TYPES = new Set<McAction['type']>([
   'SET_MODE', 'AWARD', 'UNDO', 'RENAME_TEAM', 'RESET_SCORES', 'REMOVE_PLAYER', 'RESET_PIN', 'KICK_PLAYER', 'UNBAN', 'SET_TEAM_LOCK', 'SHOW_PODIUM',
-  'SET_TEAM_COUNT', 'CHEER_BONUS',
+  'SET_TEAM_COUNT', 'CHEER_BONUS', 'SET_CHEER',
   'BUZZER_OPEN', 'BUZZER_LOCK', 'BUZZER_RESET', 'BUZZ_WRONG', 'SET_PENALTY',
   'PICK_CATEGORY', 'LOAD_QUESTION', 'NEXT_QUESTION', 'RANDOM_QUESTION', 'PREV_QUESTION', 'START', 'CLOSE', 'REVEAL', 'END_ROUND',
   'SET_SHUFFLE', 'PLAY_CLIP', 'ZOOM_SET', 'ZOOM_WIDEN', 'TTS_PLAY', 'TTS_HINT_SET', 'TTS_HINT_MORE', 'SET_PERFORMER', 'TIMER_SET', 'TIMER_RESUME', 'TIMER_PAUSE', 'TIMER_RESET',
@@ -126,7 +128,7 @@ export function createInitialState(): GameState {
     teamLocked: false,
     banned: {},
     teamCount: DEFAULT_TEAMS,
-    cheer: { gauge: {}, bursts: {}, last: null, pending: [] },
+    cheer: { gauge: {}, bursts: {}, last: null, pending: [], enabled: false },
     stats: {},
     tallied: [],
   };
@@ -454,8 +456,8 @@ function reduce(state: GameState, action: GameAction): GameState {
     }
 
     case 'CHEER': {
-      // 대기 화면(퀴즈 없음·순위 발표 아님)에서만 응원 가능
-      if (state.round.kind || state.podium) return state;
+      // MC 가 응원 타임을 허용했고, 대기 화면(퀴즈 없음·순위 발표 아님)일 때만 응원 가능
+      if (!state.cheer.enabled || state.round.kind || state.podium) return state;
       let next = state;
       const gauge = { ...state.cheer.gauge };
       let { last, pending } = state.cheer;
@@ -477,8 +479,11 @@ function reduce(state: GameState, action: GameAction): GameState {
         } else gauge[key] = Math.round(value * 10) / 10;
       }
       if (next === state) return state;
-      return { ...next, cheer: { gauge, bursts, last, pending } };
+      return { ...next, cheer: { ...state.cheer, gauge, bursts, last, pending } };
     }
+
+    case 'SET_CHEER':
+      return !!state.cheer.enabled === action.on ? state : { ...state, cheer: { ...state.cheer, enabled: action.on } };
 
     case 'CHEER_BONUS': {
       if (!state.cheer.pending.includes(action.teamId)) return state;

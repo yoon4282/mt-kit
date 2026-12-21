@@ -107,7 +107,7 @@ CREDITS.md                 줌인 사진 출처 목록(저작자·라이선스·
 
 ### 팀 수 · 응원 · 특별상 · 다크 테마
 - 팀: `TEAM_IDS` 는 1~8, `GameState.teams` 에는 항상 8팀이 있고 `teamCount`(2~8, 기본 4)개만 사용. `toPublicView` 가 앞의 `teamCount` 팀만 내보내므로 화면은 `view.teams` 만 쓰면 됨. `SET_TEAM_COUNT`(줄이면 참가자 자동 이동·없어지는 팀 점수 0), `PLAYER_JOIN` 은 쓰지 않는 팀이면 인원이 적은 팀으로 배정. 예전 저장 상태는 `normalizeState` 로 보정(`Board.restoreSession`).
-- 응원: 폰 `CheerPanel` 이 0.3초마다 `CHEER {taps}` 전송 → `HostNet` 이 속도 제한(0.15초·10회) → 전광판이 0.4초마다 모아서 `CHEER` 액션 1번(브로드캐스트 폭주 방지). 대기 화면(`round.kind === null` && !podium)에서만 반영. 100% → `cheer.last.seq` 증가(전광판 `CheerBurst`, 폰 진동·꽃가루) + `cheer.pending`(MC `CHEER_BONUS`). 목표 횟수 `cheerGoal` = 접속 인원 × 25 (40~250).
+- 응원: 폰 `CheerPanel` 이 0.3초마다 `CHEER {taps}` 전송 → `HostNet` 이 속도 제한(0.15초·10회) → 전광판이 0.4초마다 모아서 `CHEER` 액션 1번(브로드캐스트 폭주 방지). MC 가 `SET_CHEER` 로 `cheer.enabled` 를 켰을 때(기본 꺼짐)만, 대기 화면(`round.kind === null` && !podium)에서 반영. 100% → `cheer.last.seq` 증가(전광판 `CheerBurst`, 폰 진동·꽃가루) + `cheer.pending`(MC `CHEER_BONUS`). 목표 횟수 `cheerGoal` = 접속 인원 × 25 (40~250).
 - 특별상: `GameState.stats`(버저·1등·오답·O/X·4지선다 제출/정답·응원) + `ScoreEvent.credit`/`buzzWin`(누가 그 점수를 벌었나) → `selectors.computeAwards`. history 에서 계산하므로 UNDO 가 자동 반영. `RESET_SCORES` 시 통계도 초기화.
 - 테마: `styles.css` 상단 토큰(`--bg` 등) + 파일 끝 "고대비 네온 다크 보강" 블록.
 - 음성 인식(Web Speech Recognition) 라운드는 아직 없음(가사 낭독은 음성 '합성'만 사용).

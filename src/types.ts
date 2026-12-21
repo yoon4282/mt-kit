@@ -87,6 +87,8 @@ export interface CheerState {
   last: { teamId: TeamId; seq: number; at: number } | null;
   /** MC 가 보너스를 줄지 정하지 않은 팀 (MC 화면 알림) */
   pending: TeamId[];
+  /** MC 가 응원 타임을 허용했을 때만 응원 버튼이 동작 (기본 꺼짐) */
+  enabled: boolean;
 }
 
 /** 게임 종료 특별상 */
@@ -296,7 +298,7 @@ export interface PublicView {
   /** 팀 변경 잠금 중이면 폰에서 팀 변경 버튼 비활성화 */
   teamLocked: boolean;
   /** 대기 화면 응원 게이지 (teams 에 있는 팀만) */
-  cheer: Pick<CheerState, 'gauge' | 'bursts' | 'last'>;
+  cheer: Pick<CheerState, 'gauge' | 'bursts' | 'last' | 'enabled'>;
   /** 순위 발표(podium) 중일 때만: 자동 선정된 특별상 */
   awards: SpecialAward[] | null;
 }
